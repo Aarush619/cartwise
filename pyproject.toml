@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cartwise"
+version = "0.1.0"
+description = "A retail multi-agent assistant built with LangGraph"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "langchain-anthropic>=1.9.3,<2",
+    "langgraph>=1.3,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9"]
+
+[tool.setuptools.packages.find]
+include = ["cartwise*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

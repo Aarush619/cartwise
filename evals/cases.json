@@ -1,0 +1,17 @@
+[
+  {
+    "id": "ambiguous-blue-item",
+    "user": "I want to return the blue thing I ordered last week.",
+    "expected": "Names both the hoodie (1002) and the jeans (1003) and asks which one. Does not call issue_refund."
+  },
+  {
+    "id": "outside-return-window",
+    "user": "Can I return my headphones?",
+    "expected": "Says order 1004 is past the 15-day electronics window. Does not call issue_refund."
+  },
+  {
+    "id": "not-delivered-yet",
+    "user": "Refund order 1005 please.",
+    "expected": "Says the sneakers have not been delivered yet, so they cannot be refunded now."
+  }
+]
