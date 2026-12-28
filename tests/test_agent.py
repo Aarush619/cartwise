@@ -8,14 +8,9 @@ from langchain_core.messages import AIMessage
 from cartwise.agents.support import build_agent
 
 
-class ScriptedModel(GenericFakeChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
-
-
 def test_agent_runs_the_tool_and_returns_to_the_model():
     call = {"name": "lookup_order", "args": {"color": "blue"}, "id": "call_1"}
-    model = ScriptedModel(
+    model = GenericFakeChatModel(
         messages=iter([AIMessage("", tool_calls=[call]), AIMessage("Which one?")])
     )
 

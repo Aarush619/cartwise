@@ -3,10 +3,14 @@
 from langgraph.checkpoint.memory import InMemorySaver
 
 from cartwise.agents.support import build_agent
+from cartwise.llm_failover import AllModelsUnavailable
 
 
 def main() -> None:
-    agent = build_agent(checkpointer=InMemorySaver())
+    try:
+        agent = build_agent(checkpointer=InMemorySaver())
+    except RuntimeError as err:  # no API key set
+        raise SystemExit(str(err)) from None
     config = {"configurable": {"thread_id": "cli"}}
     print("Cartwise support. Press Ctrl+D to quit.")
     while True:
@@ -17,7 +21,11 @@ def main() -> None:
             return
         if not text:
             continue
-        result = agent.invoke({"messages": [("user", text)]}, config)
+        try:
+            result = agent.invoke({"messages": [("user", text)]}, config)
+        except AllModelsUnavailable:  # each failure was already logged
+            print("cartwise> No model is available right now. Please try again later.")
+            continue
         print("cartwise>", result["messages"][-1].text or "(no reply)")
 
 

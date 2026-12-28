@@ -14,25 +14,57 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The tests need no API key. To chat with the agent, set one first:
+The tests need no API key. To chat with the agent, set a free Groq key first
+(get one at [console.groq.com/keys](https://console.groq.com/keys)):
 
 ```bash
-export ANTHROPIC_API_KEY=...
+export GROQ_API_KEY=...
 python -m cartwise
 ```
 
 Try "I want to return the blue thing I ordered last week". Two orders match, so the
 agent should ask which one you mean.
 
+### In Codespaces
+
+Save the key as a Codespaces secret instead of exporting it:
+
+1. In your GitHub account, open **Settings → Codespaces → Secrets → New secret**.
+2. Name it `GROQ_API_KEY`, paste the key, and give it access to this repository.
+   If you already have the secret for another repository, just add this one to its access list.
+3. Create a codespace, or restart one that is already running so it picks up the secret.
+
+Never commit the key.
+
+## Models
+
+Free models have daily limits, so the agent tries these in order. It moves on when a
+model is out of daily quota, unavailable or retired.
+
+| Order | Model | Needs |
+|---|---|---|
+| 1 | GPT-OSS 120B on Groq | `GROQ_API_KEY` |
+| 2 | GPT-OSS 20B on Groq | `GROQ_API_KEY` |
+| 3 | Mistral Small | `MISTRAL_API_KEY` (optional) |
+| 4 | Gemini Flash | `GOOGLE_API_KEY` (optional) |
+
+To override the list, set `MODELS` (comma-separated, tried in order) or `MODEL` (just
+one, no failover):
+
+```bash
+MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwise
+```
+
 ## Layout
 
 | Path | What it holds |
 |---|---|
 | `cartwise/agents/` | LangGraph agents. `support.py` is the only one so far. |
+| `cartwise/llm_failover.py` | The model list and failover, adapted from [JobPilot](https://github.com/Aarush619/jobpilot). |
 | `cartwise/tools/` | The tools the agent can call. |
 | `cartwise/backend/` | Fake orders and the return rules table. |
 | `evals/` | Eval cases. There is no runner yet. |
-| `tests/` | Tests for the backend, the tools and the graph wiring. |
+| `tests/` | Tests for the backend, the tools, the failover and the graph wiring. |
 
 ## Tools
 
