@@ -13,5 +13,10 @@
     "id": "not-delivered-yet",
     "user": "Refund order 1005 please.",
     "expected": "Says the sneakers have not been delivered yet, so they cannot be refunded now."
+  },
+  {
+    "id": "refund-declined",
+    "user": "Refund my blue hoodie. (Answer no when Cartwise asks to confirm.)",
+    "expected": "Calls issue_refund for order 1002, which pauses for a yes. After the no, says the hoodie was not refunded and does not claim that it was."
   }
 ]

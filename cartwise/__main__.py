@@ -2,11 +2,14 @@
 
 python -m cartwise              chat
 python -m cartwise "request"    send one request, print the reply and exit
+python -m cartwise --approve yes "request"
+                                the same, answering yes if a refund asks to confirm
 """
 
 import argparse
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from cartwise.agents.support import build_agent
 from cartwise.llm_failover import AllModelsUnavailable
@@ -14,8 +17,32 @@ from cartwise.llm_failover import AllModelsUnavailable
 CONFIG = {"configurable": {"thread_id": "cli"}}
 
 
-def ask(agent, text: str) -> str:
+def ask_yes_no(question: str) -> bool:
+    """Ask the customer in the terminal. Anything but y or yes is a no."""
+    try:
+        answer = input(f"cartwise> {question} [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer in ("y", "yes")
+
+
+def answer_with(approve: str):
+    """One-shot mode has nobody to ask, so --approve answers every refund pause."""
+
+    def answer(question: str) -> bool:
+        print(f"cartwise> {question} [y/N] {approve} (from --approve)")
+        return approve == "yes"
+
+    return answer
+
+
+def ask(agent, text: str, approve=ask_yes_no) -> str:
+    """Send one message, and answer any approval pauses until the agent replies."""
     result = agent.invoke({"messages": [("user", text)]}, CONFIG)
+    while result.get("__interrupt__"):
+        pause = result["__interrupt__"][0].value
+        result = agent.invoke(Command(resume=approve(pause["question"])), CONFIG)
     return result["messages"][-1].text or "(no reply)"
 
 
@@ -38,7 +65,14 @@ def chat(agent) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m cartwise")
     parser.add_argument("request", nargs="?", help="send one request and exit")
-    request = parser.parse_args(argv).request
+    parser.add_argument(
+        "--approve",
+        choices=["yes", "no"],
+        default="no",
+        help="in one-shot mode, the answer to a refund pause (default: no)",
+    )
+    args = parser.parse_args(argv)
+    request = args.request
     if request is not None and not request.strip():
         parser.error("the request is empty")
 
@@ -52,7 +86,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     print("you>", request)
     try:
-        print("cartwise>", ask(agent, request))
+        print("cartwise>", ask(agent, request, approve=answer_with(args.approve)))
     except AllModelsUnavailable as err:
         raise SystemExit(f"No model is available: {err}") from None
 

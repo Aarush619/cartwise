@@ -40,7 +40,8 @@ Never commit the key.
 
 1. In this repository, open **Settings → Secrets and variables → Actions → New repository
    secret** and add `GROQ_API_KEY`. This is separate from the Codespaces secret.
-2. Open **Actions → Live run → Run workflow**, change the request if you like, and run it.
+2. Open **Actions → Live run → Run workflow**, change the request if you like, pick the
+   answer to a refund pause under **approve** (no by default), and run it.
 3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
 
 To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
@@ -73,7 +74,7 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 | `cartwise/tools/` | The tools the agent can call. |
 | `cartwise/backend/` | Fake orders and the return rules table. |
 | `evals/` | Eval cases. There is no runner yet. |
-| `tests/` | Tests for the backend, the tools, the failover, the graph wiring and the command line. |
+| `tests/` | Tests for the backend, the tools, the failover, the graph wiring, the refund approval and the command line. |
 
 ## Tools
 
@@ -81,7 +82,51 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 |---|---|
 | `lookup_order` | Finds orders by ID, item or color, and returns every match. |
 | `check_return_policy` | Says whether an order can be returned, and why. |
-| `issue_refund` | Refunds an order. It checks the policy itself, so the model can't bypass it. |
+| `issue_refund` | Refunds an order. It checks the policy itself, so the model can't bypass it, and it only runs after the customer says yes (see below). |
+
+## Refund approval
+
+The customer's yes is part of the graph, not just the prompt. Every `issue_refund`
+call goes through an `approve` node first, which pauses the run with LangGraph's
+`interrupt()` and waits:
+
+1. The customer asks: "refund my blue hoodie".
+2. The model looks the order up and calls `issue_refund` for order 1002.
+3. The `approve` node pauses the run and saves it in the checkpointer. The CLI asks
+   "Refund order 1002 (blue hoodie)? [y/N]".
+4. On yes, the run resumes and the tool node runs `issue_refund`, which checks the
+   policy again before it refunds. On anything else, `issue_refund` never runs: the
+   model gets `refunded: false` with the reason, and tells the customer.
+
+A model that skips `check_return_policy`, or forgets to ask, still can't refund
+without that yes. An order that can't be refunded anyway (unknown, past its window,
+already refunded) skips the question and is refused by `issue_refund`, so a second
+refund of the same order does nothing. The pause needs a checkpointer to save the paused
+run; without one, the run stops at the pause and can't be resumed, so nothing is refunded. One-shot mode
+(`python -m cartwise "..."`) has nobody to ask, so it answers the pause with `--approve`,
+which is `no` unless you pass `--approve yes`.
+
+### If the process crashes halfway through a refund
+
+Today a refund is one dictionary write in one process, so there is no halfway: either
+the order is marked refunded or nothing happened, and a crash wipes every order back
+to the seed data anyway.
+
+A real store would have two steps in two systems: send the money back through the
+payment provider, then mark the order refunded in the database. A crash between them,
+or LangGraph re-running the tool node when a run is resumed from its last checkpoint,
+could send the money twice. The usual guard:
+
+1. Before moving money, write a refund row keyed by the order ID (unique), with
+   status `pending`. If the row already exists, this is a retry: don't create a new one.
+2. Call the payment provider with an idempotency key taken from that row, such as
+   `refund-1002`. Providers like Stripe return the first refund again for a repeated
+   key instead of making a new one.
+3. Mark the row and the order `refunded`.
+
+Every retry then reuses the same key, so the money moves at most once. This is also why
+the `approve` node changes nothing itself: LangGraph runs a paused node again from the
+top when it resumes.
 
 ## Fake backend
 
