@@ -1,10 +1,25 @@
-"""The support agent: one model node looping with one tool node."""
+"""The support agent: a model node, a tool node, and an approval step before refunds.
+
+    START -> model -> (no tool calls) -> END
+                   -> (lookup / policy) -> tools -> model
+                   -> (issue_refund) -> approve -> yes -> tools -> model
+                                                -> no  -> model
+
+The customer's yes is enforced by the graph, not by the prompt: issue_refund can
+only reach the tool node through the approve node, which pauses the run with
+interrupt() and waits. A model that skips check_return_policy, or forgets to ask,
+still cannot refund anything without that yes.
+"""
+
+import json
 
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import SystemMessage
-from langgraph.graph import START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langchain_core.messages import SystemMessage, ToolMessage
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
 
+from cartwise.backend import orders, policy
 from cartwise.backend.orders import TODAY
 from cartwise.llm_failover import FailoverModel, models_from_env
 from cartwise.tools import ALL_TOOLS
@@ -15,8 +30,13 @@ Today is {TODAY:%A, %Y-%m-%d}.
 Use the tools for every fact about orders, returns and refunds.
 If a request matches more than one order, list the matches and ask which one the
 customer means. Never pick one for them.
-Before issuing a refund, check the return policy and get the customer's
-confirmation for that specific order."""
+Before issuing a refund, check the return policy for that order. When the customer
+wants the refund, call issue_refund. The app asks the customer to confirm before the
+refund runs, so don't ask for that confirmation yourself.
+Report what the tool returned: if "refunded" is false, say the refund did not go
+through and why."""
+
+REFUND = "issue_refund"
 
 
 def make_model(name: str):
@@ -24,11 +44,84 @@ def make_model(name: str):
     return init_chat_model(name).bind_tools(ALL_TOOLS)
 
 
+def needs_approval(order_id: str) -> bool:
+    """Only ask when a yes would actually move money.
+
+    An unknown, ineligible or already refunded order is refused by issue_refund
+    itself, so asking the customer first would only confuse them.
+    """
+    order = orders.get_order(order_id)
+    return order is not None and policy.check_return(order)[0]
+
+
+def approve_refunds(state: MessagesState) -> Command:
+    """Pause before any refund the customer hasn't approved yet.
+
+    interrupt() saves the run in the checkpointer and stops. The caller shows the
+    question, then resumes with Command(resume=True) for yes or False for no.
+    When the run resumes, LangGraph runs this node again from the top and each
+    interrupt() returns the answer it was given, so this node must not change
+    anything itself. Only a literal True counts as a yes.
+    """
+    ai_message = state["messages"][-1]
+    declined = []
+    for call in ai_message.tool_calls:
+        order_id = str(call["args"].get("order_id", ""))
+        if call["name"] != REFUND or not needs_approval(order_id):
+            continue
+        order = orders.get_order(order_id)
+        answer = interrupt(
+            {
+                "order_id": order.order_id,
+                "item": order.item,
+                "color": order.color,
+                "question": f"Refund order {order.order_id} ({order.color} {order.item})?",
+            }
+        )
+        if answer is not True:
+            declined.append(call)
+
+    if not declined:
+        return Command(goto="tools")
+
+    # Every tool call in this message gets an answer, so none of them runs.
+    # The model then sees refunded: false and can tell the customer.
+    results = []
+    for call in ai_message.tool_calls:
+        if call in declined:
+            content = {
+                "order_id": call["args"].get("order_id"),
+                "refunded": False,
+                "reason": "The customer did not approve this refund.",
+            }
+        else:
+            content = {
+                "skipped": True,
+                "reason": "Not run, because a refund in the same step was declined.",
+            }
+        results.append(
+            ToolMessage(json.dumps(content), tool_call_id=call["id"], name=call["name"])
+        )
+    return Command(goto="model", update={"messages": results})
+
+
+def route_after_model(state: MessagesState) -> str:
+    """Refunds go through the approval step; every other tool call goes straight on."""
+    tool_calls = state["messages"][-1].tool_calls
+    if not tool_calls:
+        return END
+    if any(call["name"] == REFUND for call in tool_calls):
+        return "approve"
+    return "tools"
+
+
 def build_agent(model=None, checkpointer=None):
     """Compile the graph.
 
     model is anything with invoke(messages) that already knows the tools. By default
-    it is the failover list. Pass a checkpointer to remember earlier turns.
+    it is the failover list. The approval pause needs a checkpointer to save the
+    paused run; without one, a refund stops at the pause and can't be resumed, so
+    nothing is refunded.
     """
     model = model or FailoverModel(models_from_env(), make_model)
 
@@ -38,8 +131,9 @@ def build_agent(model=None, checkpointer=None):
 
     graph = StateGraph(MessagesState)
     graph.add_node("model", call_model)
+    graph.add_node("approve", approve_refunds, destinations=("tools", "model"))
     graph.add_node("tools", ToolNode(ALL_TOOLS))
     graph.add_edge(START, "model")
-    graph.add_conditional_edges("model", tools_condition)
+    graph.add_conditional_edges("model", route_after_model, ["approve", "tools", END])
     graph.add_edge("tools", "model")
     return graph.compile(checkpointer=checkpointer)
