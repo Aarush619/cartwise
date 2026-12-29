@@ -86,6 +86,12 @@ def test_after_a_no_the_model_is_told_not_to_ask_again():
     assert "don't\nask them to confirm again" in SYSTEM_PROMPT
 
 
+def test_prompt_tells_the_model_to_start_an_eligible_refund_itself():
+    # The live model once explained the confirmation step instead of calling
+    # issue_refund, so the pause never came. The prompt now says to call it.
+    assert "call\nissue_refund in the same turn" in SYSTEM_PROMPT
+
+
 def test_yes_refunds_only_the_approved_order(refunds):
     agent = agent_saying(refund_call("1002"), AIMessage("Refunded."))
     agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
