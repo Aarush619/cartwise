@@ -34,9 +34,18 @@ Before issuing a refund, check the return policy for that order. When the custom
 wants the refund, call issue_refund. The app asks the customer to confirm before the
 refund runs, so don't ask for that confirmation yourself.
 Report what the tool returned: if "refunded" is false, say the refund did not go
-through and why."""
+through and why. If the customer said no to the confirmation, accept that and don't
+ask them to confirm again."""
 
 REFUND = "issue_refund"
+
+# What the model sees after a no. It says what happened and what to do next, so the
+# model tells the customer the refund wasn't made instead of asking them to type a yes.
+DECLINED_REASON = (
+    "The customer said no when asked to confirm, so no refund was made. "
+    "Tell them plainly that the order was not refunded. Don't ask them to confirm "
+    "again; if they change their mind, they can ask for the refund again."
+)
 
 
 def make_model(name: str):
@@ -92,7 +101,7 @@ def approve_refunds(state: MessagesState) -> Command:
             content = {
                 "order_id": call["args"].get("order_id"),
                 "refunded": False,
-                "reason": "The customer did not approve this refund.",
+                "reason": DECLINED_REASON,
             }
         else:
             content = {

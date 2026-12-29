@@ -40,7 +40,8 @@ Never commit the key.
 
 1. In this repository, open **Settings → Secrets and variables → Actions → New repository
    secret** and add `GROQ_API_KEY`. This is separate from the Codespaces secret.
-2. Open **Actions → Live run → Run workflow**, change the request if you like, and run it.
+2. Open **Actions → Live run → Run workflow**, change the request if you like, pick the
+   answer to a refund pause under **approve** (no by default), and run it.
 3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
 
 To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
@@ -102,7 +103,8 @@ without that yes. An order that can't be refunded anyway (unknown, past its wind
 already refunded) skips the question and is refused by `issue_refund`, so a second
 refund of the same order does nothing. The pause needs a checkpointer to save the paused
 run; without one, the run stops at the pause and can't be resumed, so nothing is refunded. One-shot mode
-(`python -m cartwise "..."`) has nobody to answer, so it declines every refund.
+(`python -m cartwise "..."`) has nobody to ask, so it answers the pause with `--approve`,
+which is `no` unless you pass `--approve yes`.
 
 ### If the process crashes halfway through a refund
 

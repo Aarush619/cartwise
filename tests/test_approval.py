@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from cartwise.agents.support import build_agent
+from cartwise.agents.support import DECLINED_REASON, SYSTEM_PROMPT, build_agent
 from cartwise.backend import orders
 
 CONFIG = {"configurable": {"thread_id": "test"}}
@@ -74,8 +74,16 @@ def test_anything_but_a_yes_means_no_refund(refunds, answer):
     assert last_tool_result(result) == {
         "order_id": "1002",
         "refunded": False,
-        "reason": "The customer did not approve this refund.",
+        "reason": DECLINED_REASON,
     }
+
+
+def test_after_a_no_the_model_is_told_not_to_ask_again():
+    # The live model asked the customer to type a yes after a no. Both the tool
+    # result and the prompt now say the refund wasn't made and not to ask again.
+    assert "no refund was made" in DECLINED_REASON
+    assert "Don't ask them to confirm again" in DECLINED_REASON
+    assert "don't\nask them to confirm again" in SYSTEM_PROMPT
 
 
 def test_yes_refunds_only_the_approved_order(refunds):

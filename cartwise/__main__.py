@@ -2,6 +2,8 @@
 
 python -m cartwise              chat
 python -m cartwise "request"    send one request, print the reply and exit
+python -m cartwise --approve yes "request"
+                                the same, answering yes if a refund asks to confirm
 """
 
 import argparse
@@ -25,10 +27,14 @@ def ask_yes_no(question: str) -> bool:
     return answer in ("y", "yes")
 
 
-def decline(question: str) -> bool:
-    """One-shot mode has nobody to answer, so every refund is declined."""
-    print(f"cartwise> {question} (declined: one-shot mode can't approve refunds)")
-    return False
+def answer_with(approve: str):
+    """One-shot mode has nobody to ask, so --approve answers every refund pause."""
+
+    def answer(question: str) -> bool:
+        print(f"cartwise> {question} [y/N] {approve} (from --approve)")
+        return approve == "yes"
+
+    return answer
 
 
 def ask(agent, text: str, approve=ask_yes_no) -> str:
@@ -59,7 +65,14 @@ def chat(agent) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m cartwise")
     parser.add_argument("request", nargs="?", help="send one request and exit")
-    request = parser.parse_args(argv).request
+    parser.add_argument(
+        "--approve",
+        choices=["yes", "no"],
+        default="no",
+        help="in one-shot mode, the answer to a refund pause (default: no)",
+    )
+    args = parser.parse_args(argv)
+    request = args.request
     if request is not None and not request.strip():
         parser.error("the request is empty")
 
@@ -73,7 +86,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     print("you>", request)
     try:
-        print("cartwise>", ask(agent, request, approve=decline))
+        print("cartwise>", ask(agent, request, approve=answer_with(args.approve)))
     except AllModelsUnavailable as err:
         raise SystemExit(f"No model is available: {err}") from None
 

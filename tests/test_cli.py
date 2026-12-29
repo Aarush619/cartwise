@@ -75,5 +75,20 @@ def test_one_request_declines_refunds(monkeypatch, capsys):
     cli.main(["refund my blue hoodie"])
 
     out = capsys.readouterr().out
-    assert "Refund order 1002 (blue hoodie)? (declined" in out
+    assert "Refund order 1002 (blue hoodie)? [y/N] no (from --approve)" in out
     assert orders.get_order("1002").status == "delivered"
+
+
+def test_one_request_with_approve_yes_refunds(monkeypatch, capsys):
+    call = {"name": "issue_refund", "args": {"order_id": "1002"}, "id": "call_1"}
+    use_model(
+        monkeypatch,
+        GenericFakeChatModel(
+            messages=iter([AIMessage("", tool_calls=[call]), AIMessage("Refunded.")])
+        ),
+    )
+    cli.main(["--approve", "yes", "refund my blue hoodie"])
+
+    out = capsys.readouterr().out
+    assert "Refund order 1002 (blue hoodie)? [y/N] yes (from --approve)" in out
+    assert orders.get_order("1002").status == "refunded"
