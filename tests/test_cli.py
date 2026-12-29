@@ -59,7 +59,7 @@ def test_chat_asks_before_a_refund_and_a_no_keeps_the_order(monkeypatch, capsys)
     cli.chat(cli.build_agent(checkpointer=InMemorySaver()))
 
     out = capsys.readouterr().out
-    assert "cartwise> Refund order 1002 (blue hoodie)? [y/N] n" in out
+    assert "cartwise> Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N] n" in out
     assert "cartwise> Okay, no refund." in out
     assert orders.get_order("1002").status == "delivered"
 
@@ -75,7 +75,7 @@ def test_one_request_declines_refunds(monkeypatch, capsys):
     cli.main(["refund my blue hoodie"])
 
     out = capsys.readouterr().out
-    assert "Refund order 1002 (blue hoodie)? [y/N] no (from --approve)" in out
+    assert "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N] no (from --approve)" in out
     assert orders.get_order("1002").status == "delivered"
 
 
@@ -90,5 +90,5 @@ def test_one_request_with_approve_yes_refunds(monkeypatch, capsys):
     cli.main(["--approve", "yes", "refund my blue hoodie"])
 
     out = capsys.readouterr().out
-    assert "Refund order 1002 (blue hoodie)? [y/N] yes (from --approve)" in out
+    assert "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N] yes (from --approve)" in out
     assert orders.get_order("1002").status == "refunded"

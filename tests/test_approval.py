@@ -12,7 +12,12 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from cartwise.agents.support import DECLINED_REASON, SYSTEM_PROMPT, build_agent
+from cartwise.agents.support import (
+    DECLINED_REASON,
+    SYSTEM_PROMPT,
+    build_agent,
+    confirmation_question,
+)
 from cartwise.backend import orders
 
 CONFIG = {"configurable": {"thread_id": "test"}}
@@ -54,11 +59,34 @@ def test_refund_pauses_and_names_the_order(refunds):
 
     (pause,) = result["__interrupt__"]
     assert pause.value["order_id"] == "1002"
-    assert pause.value["question"] == "Refund order 1002 (blue hoodie)?"
+    assert pause.value["question"] == "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)?"
     # Paused before the tool node: nothing has been refunded yet.
     assert agent.get_state(CONFIG).next == ("approve",)
     assert refunds == []
     assert orders.get_order("1002").status == "delivered"
+
+
+def test_pause_details_come_from_the_store_not_the_model(refunds):
+    # The model calls the refund for 1003 while the customer talks about a hoodie.
+    # The question still shows what 1003 really is, so the customer can catch it.
+    agent = agent_saying(refund_call("1003"), AIMessage("Done."))
+
+    result = agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
+
+    (pause,) = result["__interrupt__"]
+    assert pause.value["question"] == (
+        "Refund order 1003 (blue jeans, size 32, $60.00, ordered Dec 17, 2026)?"
+    )
+    assert pause.value["size"] == "32"
+    assert pause.value["price"] == 60.00
+    assert pause.value["order_date"] == "2026-12-17"
+    assert refunds == []
+
+
+def test_question_leaves_out_size_when_the_item_has_none():
+    assert confirmation_question(orders.get_order("1004")) == (
+        "Refund order 1004 (black headphones, $120.00, ordered Nov 20, 2026)?"
+    )
 
 
 @pytest.mark.parametrize("answer", [False, "yes", "y"])

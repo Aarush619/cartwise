@@ -92,8 +92,10 @@ call goes through an `approve` node first, which pauses the run with LangGraph's
 
 1. The customer asks: "refund my blue hoodie".
 2. The model looks the order up and calls `issue_refund` for order 1002.
-3. The `approve` node pauses the run and saves it in the checkpointer. The CLI asks
-   "Refund order 1002 (blue hoodie)? [y/N]".
+3. The `approve` node pauses the run and saves it in the checkpointer. The question is
+   built from the store's own record for that order ID (item, size, price, order date),
+   never from the model's words, so a wrong ID shows what that order really is. The CLI asks
+   "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N]".
 4. On yes, the run resumes and the tool node runs `issue_refund`, which checks the
    policy again before it refunds. On anything else, `issue_refund` never runs: the
    model gets `refunded: false` with the reason, and tells the customer.
@@ -131,6 +133,7 @@ top when it resumes.
 ## Fake backend
 
 - All orders belong to one customer and reset when the process restarts.
+- Each order has a price, and a size where the item has one (not headphones or gift cards).
 - The store's date is fixed at 2026-12-21, so return windows don't drift.
 - Return windows count from the order date: 30 days for apparel and footwear, 15 for
   electronics. Gift cards are final sale.

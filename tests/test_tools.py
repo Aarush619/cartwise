@@ -15,6 +15,8 @@ def test_lookup_by_id():
                 "category": "apparel",
                 "order_date": "2026-12-15",
                 "status": "delivered",
+                "price": 45.00,
+                "size": "L",
             }
         ]
     }

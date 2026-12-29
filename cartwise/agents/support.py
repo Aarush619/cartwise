@@ -65,6 +65,21 @@ def needs_approval(order_id: str) -> bool:
     return order is not None and policy.check_return(order)[0]
 
 
+def confirmation_question(order: orders.Order) -> str:
+    """The question shown at the pause, built only from the store's own record.
+
+    The model only supplies the order ID. Item, size, price and date come from the
+    store, so a made-up or wrong ID shows what that order really is, and two
+    similar orders (say, two blue hoodies) can be told apart.
+    """
+    details = [f"{order.color} {order.item}"]
+    if order.size:
+        details.append(f"size {order.size}")
+    details.append(f"${order.price:.2f}")
+    details.append(f"ordered {order.order_date:%b} {order.order_date.day}, {order.order_date.year}")
+    return f"Refund order {order.order_id} ({', '.join(details)})?"
+
+
 def approve_refunds(state: MessagesState) -> Command:
     """Pause before any refund the customer hasn't approved yet.
 
@@ -86,7 +101,10 @@ def approve_refunds(state: MessagesState) -> Command:
                 "order_id": order.order_id,
                 "item": order.item,
                 "color": order.color,
-                "question": f"Refund order {order.order_id} ({order.color} {order.item})?",
+                "size": order.size,
+                "price": order.price,
+                "order_date": order.order_date.isoformat(),
+                "question": confirmation_question(order),
             }
         )
         if answer is not True:
