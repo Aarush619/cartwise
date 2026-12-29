@@ -36,6 +36,15 @@ Save the key as a Codespaces secret instead of exporting it:
 
 Never commit the key.
 
+### From GitHub Actions
+
+1. In this repository, open **Settings → Secrets and variables → Actions → New repository
+   secret** and add `GROQ_API_KEY`. This is separate from the Codespaces secret.
+2. Open **Actions → Live run → Run workflow**, change the request if you like, and run it.
+3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
+
+To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
+
 ## Models
 
 Free models have daily limits, so the agent tries these in order. It moves on when a
@@ -64,7 +73,7 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 | `cartwise/tools/` | The tools the agent can call. |
 | `cartwise/backend/` | Fake orders and the return rules table. |
 | `evals/` | Eval cases. There is no runner yet. |
-| `tests/` | Tests for the backend, the tools, the failover and the graph wiring. |
+| `tests/` | Tests for the backend, the tools, the failover, the graph wiring and the command line. |
 
 ## Tools
 
