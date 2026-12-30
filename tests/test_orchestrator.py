@@ -51,7 +51,7 @@ def test_the_orchestrator_adds_no_message_when_it_hands_off():
 
 
 def test_the_orchestrator_can_answer_by_itself():
-    agent = cartwise(FakeRouter({"agent": "none", "reply": "Hi! I can help with orders."}))
+    agent = cartwise(FakeRouter({"asks": [], "reply": "Hi! I can help with orders."}))
 
     result = ask(agent, "hi")
 
@@ -61,7 +61,15 @@ def test_the_orchestrator_can_answer_by_itself():
 
 @pytest.mark.parametrize(
     "bad_answer",
-    [None, "returns", {"agent": "billing"}, {}, {"agent": "none", "reply": ""}],
+    [
+        None,
+        "returns",
+        {"asks": [{"agent": "billing", "request": "refund"}]},
+        {"asks": "returns"},
+        {},
+        {"asks": [], "reply": ""},
+        {"asks": [{"agent": "none", "request": "hi"}], "reply": ""},
+    ],
 )
 def test_an_unreadable_route_gets_a_safe_reply_and_runs_no_tool(bad_answer):
     # Unused workers fail the test if called, so this also proves nothing ran.
@@ -132,9 +140,9 @@ def test_the_orders_agent_cannot_refund_even_if_its_model_tries():
 
 
 def test_route_schema_only_allows_the_two_agents_or_none():
-    assert Route(agent="orders").agent == "orders"
+    assert Route(asks=[{"agent": "orders", "request": "x"}]).asks[0].agent == "orders"
     with pytest.raises(ValueError):
-        Route(agent="billing")
+        Route(asks=[{"agent": "billing", "request": "x"}])
     assert "{last_turn}" in ROUTER_PROMPT
 
 

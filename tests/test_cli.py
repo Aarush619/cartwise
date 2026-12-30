@@ -20,7 +20,7 @@ class AlwaysTo:
         self.agent = agent
 
     def invoke(self, messages):
-        return {"agent": self.agent}
+        return {"asks": [{"agent": self.agent, "request": "everything"}]}
 
 
 def use_model(monkeypatch, model, agent="returns"):
@@ -58,7 +58,7 @@ def test_several_requests_share_one_conversation_and_show_the_agent(monkeypatch,
 
         def invoke(self, messages):
             self.seen.append([m.text for m in messages[1:]])
-            return {"agent": next(self.routes)}
+            return {"asks": [{"agent": next(self.routes), "request": "it"}]}
 
     router = Switch()
     monkeypatch.setattr(
@@ -148,4 +148,47 @@ def test_one_request_with_approve_yes_refunds(monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N] yes (from --approve)" in out
+    assert orders.get_order("1002").status == "refunded"
+
+
+def test_a_multi_ask_message_prints_one_reply_and_both_agents(monkeypatch, capsys):
+    class Both:
+        def invoke(self, messages):
+            return {
+                "asks": [
+                    {"agent": "orders", "request": "where's my jeans order"},
+                    {"agent": "returns", "request": "refund the hoodie"},
+                ]
+            }
+
+    monkeypatch.setattr(
+        cli,
+        "build_agent",
+        lambda checkpointer: build_agent(
+            router=Both(),
+            orders_model=GenericFakeChatModel(messages=iter([AIMessage("Jeans: delivered.")])),
+            returns_model=GenericFakeChatModel(
+                messages=iter(
+                    [
+                        AIMessage(
+                            "",
+                            tool_calls=[
+                                {"name": "issue_refund", "args": {"order_id": "1002"}, "id": "c1"}
+                            ],
+                        ),
+                        AIMessage("Hoodie refunded."),
+                    ]
+                )
+            ),
+            checkpointer=checkpointer,
+        ),
+    )
+
+    cli.main(["--approve", "yes", "where's my jeans order and refund the hoodie"])
+
+    out = capsys.readouterr().out
+    assert "(from --approve)" in out
+    assert out.endswith(
+        "cartwise> Jeans: delivered.\n\nHoodie refunded.\n[answered by: orders, returns]\n"
+    )
     assert orders.get_order("1002").status == "refunded"

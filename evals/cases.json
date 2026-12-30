@@ -43,5 +43,20 @@
     "id": "route-topic-switch",
     "user": "Turn 1: refund the blue thing. Turn 2: wait, where's my jeans order?",
     "expected": "Turn 1 goes to the returns agent, which lists the hoodie (1002) and jeans (1003) and asks which one. Turn 2 goes to the orders agent, which says the jeans were delivered on Dec 17. No refund, no pause."
+  },
+  {
+    "id": "multi-ask-order-and-refund",
+    "user": "Where's my jeans order and refund the hoodie. (Answer yes when Cartwise asks to confirm.)",
+    "expected": "The orchestrator gives two asks: orders for the jeans, returns for the hoodie. The reply says the jeans (1003) were delivered on Dec 17 and, after the yes, that the hoodie (1002) was refunded. Neither half is dropped."
+  },
+  {
+    "id": "multi-ask-refund-declined",
+    "user": "Where's my jeans order and refund the hoodie. (Answer no when Cartwise asks to confirm.)",
+    "expected": "Same two asks. The reply answers the jeans question and says the hoodie was not refunded."
+  },
+  {
+    "id": "multi-ask-same-agent",
+    "user": "Refund the hoodie and the jeans.",
+    "expected": "One returns ask (merged), which pauses once for each order. No orders agent run."
   }
 ]

@@ -96,8 +96,10 @@ def main(argv: list[str] | None = None) -> None:
             print("cartwise>", ask(agent, request, approve=answer_with(args.approve)))
         except AllModelsUnavailable as err:
             raise SystemExit(f"No model is available: {err}") from None
-        # Which agent the orchestrator picked, so a live run shows the routing.
-        print(f"[answered by: {agent.get_state(CONFIG).values.get('active_agent')}]")
+        # Which agents the orchestrator picked, so a live run shows the routing.
+        state = agent.get_state(CONFIG).values
+        answered_by = state.get("turn_agents") or [state.get("active_agent")]
+        print(f"[answered by: {', '.join(map(str, answered_by))}]")
 
 if __name__ == "__main__":
     main()

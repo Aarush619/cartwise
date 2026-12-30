@@ -1,8 +1,8 @@
 # Cartwise
 
 A retail assistant built with [LangGraph](https://github.com/langchain-ai/langgraph).
-It is a small multi-agent system: an orchestrator hands each customer message to an
-orders agent or a returns agent, over a fake in-memory backend. There is no RAG: every
+It is a small multi-agent system: an orchestrator hands each request in a customer
+message to an orders agent or a returns agent, over a fake in-memory backend. There is no RAG: every
 fact comes from a tool.
 
 ## Setup
@@ -91,26 +91,41 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 ## Agents
 
 ```
-START -> orchestrator -> orders  <-> orders_tools                -> END
-                      -> returns <-> returns_tools (via approve)  -> END
+START -> orchestrator -> orders  <-> orders_tools                -> next_ask
+                      -> returns <-> returns_tools (via approve)  -> next_ask
                       -> END (its own short reply, e.g. to "hi")
+next_ask -> the next agent with a request in this message, or END
 ```
 
 | Agent | Tools | Job |
 |---|---|---|
-| orchestrator | none | Reads the conversation and picks who handles the latest message. |
+| orchestrator | none | Reads the conversation and splits the latest message into requests, one per agent. |
 | orders | `lookup_order` | Finds orders and says where they are. Can't change anything. |
 | returns | `lookup_order`, `check_return_policy`, `issue_refund` | Returns and refunds, with the pause below. |
 
 **How the orchestrator decides.** Every new customer message starts at the orchestrator.
-Its model answers with a `Route` object (`agent` is `orders`, `returns` or `none`), not
-with free text or a tool call, so the choice is a typed value that code checks. It reads
-only the customer's messages and the replies they saw, plus one line saying which agent
-replied last, so a short answer like "the hoodie" goes back to the agent that asked.
-Anything that isn't a valid `Route` gets a fixed "orders or returns?" reply and runs no tool.
+Its model answers with a `Route` object, not with free text or a tool call, so the choice
+is a typed value that code checks. A `Route` holds a list of asks, one for each request in
+the message, each with an `agent` (`orders`, `returns` or `none`) and that request's own
+words; with no asks it holds a short reply instead. It reads only the customer's messages
+and the replies they saw, plus one line saying which agent replied last, so a short answer
+like "the hoodie" goes back to the agent that asked. Anything that isn't a valid `Route`
+gets a fixed "orders or returns?" reply and runs no tool.
 
-**How state and messages pass.** All agents share one state: the message list and
-`active_agent`. A hand-off is only `active_agent` plus a `Command(goto=...)`; the
+**More than one request in a message.** "Where's my jeans order and refund the hoodie" is
+two asks: orders gets "where's my jeans order", returns gets "refund the hoodie". The agents
+run one after the other, in the customer's order, and each is told which part is its own,
+so it doesn't act on the rest. Asks for the same agent are merged into one, so "refund the
+hoodie and the jeans" is one returns run that can refund both, with a pause for each. A
+`none` ask next to a real one (the "hi" in "hi, where are my jeans?") is dropped. When more
+than one agent answered, code joins their replies into one, in that order, without a model
+rewording them. A refund pause in the middle of the turn saves the asks still to run with
+the paused run, so after the yes or no the next agent still answers. A message with one
+request runs exactly as before, with no extra note to the agent.
+
+**How state and messages pass.** All agents share one state: the message list,
+`active_agent`, and for a message with several requests, the part the running agent
+answers (`focus`), the asks still to run (`pending`) and the agents that ran (`turn_agents`). A hand-off is only `active_agent` plus a `Command(goto=...)`; the
 orchestrator adds no message, so the agent it picks reads the same history, including
 what the other agent looked up earlier. Each agent sees that history under its own system
 prompt, and can only run the tools its own tool node holds.

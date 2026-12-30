@@ -10,7 +10,7 @@ from cartwise.agents.orchestrator import build_agent
 class FakeRouter:
     """Gives each route in turn and records what the orchestrator showed it.
 
-    A route can be a dict like {"agent": "returns"}, or anything else to test
+    A route can be a dict like to("returns"), or anything else to test
     answers the router should never give. Asking for more routes than were
     scripted raises, so a test also proves the router wasn't asked again.
     """
@@ -36,8 +36,10 @@ class Unused:
         raise AssertionError(f"the {self.name} agent should not have run")
 
 
-def to(agent: str) -> dict:
-    return {"agent": agent}
+def to(*agents: str, requests=None) -> dict:
+    """A route with one ask per agent named, e.g. to("orders", "returns")."""
+    requests = requests or [f"the {agent} part" for agent in agents]
+    return {"asks": [{"agent": a, "request": r} for a, r in zip(agents, requests)]}
 
 
 def scripted(*messages):
@@ -61,3 +63,18 @@ def cartwise(router, orders=None, returns=None, checkpointer="memory"):
         returns_model=returns or Unused("returns"),
         checkpointer=InMemorySaver() if checkpointer == "memory" else checkpointer,
     )
+
+
+class Recording:
+    """Wraps a worker model and records every message list it was shown."""
+
+    def __init__(self, model):
+        self.model = model
+        self.seen = []
+
+    def invoke(self, messages, *args, **kwargs):
+        self.seen.append(list(messages))
+        return self.model.invoke(messages, *args, **kwargs)
+
+    def system_prompts(self) -> list[str]:
+        return [messages[0].text for messages in self.seen]
