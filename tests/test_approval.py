@@ -1,36 +1,26 @@
-"""The approval pause before refunds, with a scripted model. No API key needed.
+"""The refund pause, run through the orchestrator to the returns agent.
 
-Each scripted model skips check_return_policy on purpose and calls issue_refund
-straight away, the "sloppy model" case. The yes has to come from the graph.
+These are the single agent's approval tests, now with the orchestrator in front.
+Each scripted returns model skips check_return_policy on purpose and calls
+issue_refund straight away, the "sloppy model" case. The yes has to come from the
+graph, and the policy check from issue_refund itself.
 """
 
 import json
 
 import pytest
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from helpers import FakeRouter, cartwise, refund_call, scripted, to
 from langchain_core.messages import AIMessage, ToolMessage
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from cartwise.agents.support import (
-    DECLINED_REASON,
-    SYSTEM_PROMPT,
-    build_agent,
-    confirmation_question,
-)
+from cartwise.agents.returns import DECLINED_REASON, PROMPT, confirmation_question
 from cartwise.backend import orders
 
 CONFIG = {"configurable": {"thread_id": "test"}}
 
 
-def refund_call(order_id: str, call_id: str = "call_1") -> AIMessage:
-    call = {"name": "issue_refund", "args": {"order_id": order_id}, "id": call_id}
-    return AIMessage("", tool_calls=[call])
-
-
-def agent_saying(*messages):
-    model = GenericFakeChatModel(messages=iter(messages))
-    return build_agent(model, checkpointer=InMemorySaver())
+def returns_agent_saying(*messages, router=None):
+    return cartwise(router or FakeRouter(to("returns")), returns=scripted(*messages))
 
 
 @pytest.fixture
@@ -53,7 +43,7 @@ def last_tool_result(result) -> dict:
 
 
 def test_refund_pauses_and_names_the_order(refunds):
-    agent = agent_saying(refund_call("1002"), AIMessage("Done."))
+    agent = returns_agent_saying(refund_call("1002"), AIMessage("Done."))
 
     result = agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
 
@@ -69,7 +59,7 @@ def test_refund_pauses_and_names_the_order(refunds):
 def test_pause_details_come_from_the_store_not_the_model(refunds):
     # The model calls the refund for 1003 while the customer talks about a hoodie.
     # The question still shows what 1003 really is, so the customer can catch it.
-    agent = agent_saying(refund_call("1003"), AIMessage("Done."))
+    agent = returns_agent_saying(refund_call("1003"), AIMessage("Done."))
 
     result = agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
 
@@ -91,7 +81,7 @@ def test_question_leaves_out_size_when_the_item_has_none():
 
 @pytest.mark.parametrize("answer", [False, "yes", "y"])
 def test_anything_but_a_yes_means_no_refund(refunds, answer):
-    agent = agent_saying(refund_call("1002"), AIMessage("It was not refunded."))
+    agent = returns_agent_saying(refund_call("1002"), AIMessage("It was not refunded."))
     agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
 
     result = agent.invoke(Command(resume=answer), CONFIG)
@@ -111,17 +101,17 @@ def test_after_a_no_the_model_is_told_not_to_ask_again():
     # result and the prompt now say the refund wasn't made and not to ask again.
     assert "no refund was made" in DECLINED_REASON
     assert "Don't ask them to confirm again" in DECLINED_REASON
-    assert "don't\nask them to confirm again" in SYSTEM_PROMPT
+    assert "don't\nask them to confirm again" in PROMPT
 
 
 def test_prompt_tells_the_model_to_start_an_eligible_refund_itself():
     # The live model once explained the confirmation step instead of calling
     # issue_refund, so the pause never came. The prompt now says to call it.
-    assert "call\nissue_refund in the same turn" in SYSTEM_PROMPT
+    assert "call\nissue_refund in the same turn" in PROMPT
 
 
 def test_yes_refunds_only_the_approved_order(refunds):
-    agent = agent_saying(refund_call("1002"), AIMessage("Refunded."))
+    agent = returns_agent_saying(refund_call("1002"), AIMessage("Refunded."))
     agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
 
     result = agent.invoke(Command(resume=True), CONFIG)
@@ -130,14 +120,30 @@ def test_yes_refunds_only_the_approved_order(refunds):
     assert orders.get_order("1003").status == "delivered"  # the other blue order
     assert last_tool_result(result)["refunded"] is True
     assert "__interrupt__" not in result
+    assert result["messages"][-1].text == "Refunded."
+
+
+def test_the_answer_to_a_pause_goes_back_to_the_returns_agent(refunds):
+    # The router is scripted for one turn only, so asking it again would fail.
+    # The yes resumes the paused approve node; it is not routed like a new message.
+    router = FakeRouter(to("returns"))
+    agent = returns_agent_saying(refund_call("1002"), AIMessage("Refunded."), router=router)
+    agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
+
+    agent.invoke(Command(resume=True), CONFIG)
+
+    assert len(router.seen) == 1
+    assert refunds == ["1002"]
+    assert agent.get_state(CONFIG).values["active_agent"] == "returns"
 
 
 def test_a_second_refund_of_the_same_order_does_nothing(refunds):
-    agent = agent_saying(
+    agent = returns_agent_saying(
         refund_call("1002", "call_1"),
         AIMessage("Refunded."),
         refund_call("1002", "call_2"),  # the model tries again on the next turn
         AIMessage("Already refunded."),
+        router=FakeRouter(to("returns"), to("returns")),
     )
     agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
     agent.invoke(Command(resume=True), CONFIG)
@@ -152,7 +158,7 @@ def test_a_second_refund_of_the_same_order_does_nothing(refunds):
 
 
 def test_ineligible_order_is_refused_without_asking(refunds):
-    agent = agent_saying(refund_call("1004"), AIMessage("Past the window."))
+    agent = returns_agent_saying(refund_call("1004"), AIMessage("Past the window."))
 
     result = agent.invoke({"messages": [("user", "refund my headphones")]}, CONFIG)
 
@@ -163,8 +169,9 @@ def test_ineligible_order_is_refused_without_asking(refunds):
 
 
 def test_without_a_checkpointer_a_refund_fails_closed(refunds):
-    model = GenericFakeChatModel(messages=iter([refund_call("1002")]))
-    agent = build_agent(model)  # no checkpointer, so a pause can't be resumed
+    agent = cartwise(
+        FakeRouter(to("returns")), returns=scripted(refund_call("1002")), checkpointer=None
+    )
 
     result = agent.invoke({"messages": [("user", "refund my blue hoodie")]})
 

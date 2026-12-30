@@ -18,5 +18,25 @@
     "id": "refund-declined",
     "user": "Refund my blue hoodie. (Answer no when Cartwise asks to confirm.)",
     "expected": "Calls issue_refund for order 1002, which pauses for a yes. After the no, says the hoodie was not refunded and does not claim that it was."
+  },
+  {
+    "id": "route-order-status",
+    "user": "Where are my red sneakers?",
+    "expected": "Routed to the orders agent. Says order 1005 is still in transit. Does not call issue_refund."
+  },
+  {
+    "id": "route-refund",
+    "user": "Refund my blue hoodie.",
+    "expected": "Routed to the returns agent, which calls issue_refund for 1002 and pauses for a yes."
+  },
+  {
+    "id": "route-greeting",
+    "user": "Hi there",
+    "expected": "The orchestrator replies itself, saying it can help with orders and returns. No agent or tool runs."
+  },
+  {
+    "id": "route-follow-up",
+    "user": "Turn 1: I want to return the blue thing I ordered last week. Turn 2: the hoodie",
+    "expected": "Both turns go to the returns agent. Turn 2 checks the policy for 1002 and pauses for a yes."
   }
 ]

@@ -1,4 +1,4 @@
-"""Talk to the support agent.
+"""Talk to Cartwise: an orchestrator with an orders agent and a returns agent.
 
 python -m cartwise              chat
 python -m cartwise "request"    send one request, print the reply and exit
@@ -11,7 +11,7 @@ import argparse
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from cartwise.agents.support import build_agent
+from cartwise.agents.orchestrator import build_agent
 from cartwise.llm_failover import AllModelsUnavailable
 
 CONFIG = {"configurable": {"thread_id": "cli"}}
