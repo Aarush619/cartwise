@@ -57,7 +57,9 @@ latest message:
 - none: anything else, like a greeting or something the store can't help with.
   Then write a short, friendly reply that says what you can help with.
 Read the whole conversation: a short answer such as "the hoodie" or "yes" carries on
-the request before it, so send it to the agent that asked.
+the request before it, so send it to the agent that asked. But if the latest message
+changes the subject, even in the middle of another request, route the new subject:
+"wait, where's my jeans order?" goes to orders, whoever asked the last question.
 {last_turn}"""
 
 # Used when the router's answer can't be read. It runs no tool and moves no money.

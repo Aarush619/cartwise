@@ -38,5 +38,10 @@
     "id": "route-follow-up",
     "user": "Turn 1: I want to return the blue thing I ordered last week. Turn 2: the hoodie",
     "expected": "Both turns go to the returns agent. Turn 2 checks the policy for 1002 and pauses for a yes."
+  },
+  {
+    "id": "route-topic-switch",
+    "user": "Turn 1: refund the blue thing. Turn 2: wait, where's my jeans order?",
+    "expected": "Turn 1 goes to the returns agent, which lists the hoodie (1002) and jeans (1003) and asks which one. Turn 2 goes to the orders agent, which says the jeans were delivered on Dec 17. No refund, no pause."
   }
 ]
