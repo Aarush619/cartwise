@@ -13,9 +13,8 @@ on:
         required: false
         default: ""
       approve:
-        description: Answer if Cartwise asks to confirm a refund (orders are fake)
-        type: choice
-        options: ["no", "yes"]
+        description: "Answer if Cartwise asks to confirm (orders are fake): yes or no, or with two, both, none or the item"
+        required: false
         default: "no"
 
 permissions:

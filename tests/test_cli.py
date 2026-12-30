@@ -176,7 +176,7 @@ def test_a_multi_ask_message_prints_one_reply_and_both_agents(monkeypatch, capsy
                                 {"name": "issue_refund", "args": {"order_id": "1002"}, "id": "c1"}
                             ],
                         ),
-                        AIMessage("Hoodie refunded."),
+                        AIMessage("Hoodie: ready for your yes."),
                     ]
                 )
             ),
@@ -186,9 +186,32 @@ def test_a_multi_ask_message_prints_one_reply_and_both_agents(monkeypatch, capsy
 
     cli.main(["--approve", "yes", "where's my jeans order and refund the hoodie"])
 
-    out = capsys.readouterr().out
-    assert "(from --approve)" in out
-    assert out.endswith(
-        "cartwise> Jeans: delivered.\n\nHoodie refunded.\n[answered by: orders, returns]\n"
+    # Both answers first, then the question, then what happened.
+    assert capsys.readouterr().out == (
+        "you> where's my jeans order and refund the hoodie\n"
+        "cartwise> Jeans: delivered.\n\nHoodie: ready for your yes.\n"
+        "cartwise> Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)?"
+        " [y/N] yes (from --approve)\n"
+        "cartwise> Done: order 1002 (blue hoodie) is refunded, $45.00.\n"
+        "[answered by: orders, returns]\n"
     )
     assert orders.get_order("1002").status == "refunded"
+
+
+def test_two_refunds_take_a_worded_answer(monkeypatch, capsys):
+    calls = [
+        {"name": "issue_refund", "args": {"order_id": "1002"}, "id": "c1"},
+        {"name": "issue_refund", "args": {"order_id": "1003"}, "id": "c2"},
+    ]
+    use_model(
+        monkeypatch,
+        GenericFakeChatModel(
+            messages=iter([AIMessage("", tool_calls=calls), AIMessage("Both are ready.")])
+        ),
+    )
+    cli.main(["--approve", "the jeans", "refund the hoodie and the jeans"])
+
+    out = capsys.readouterr().out
+    assert ", or both? [name which, both, or none] the jeans (from --approve)" in out
+    assert orders.get_order("1003").status == "refunded"
+    assert orders.get_order("1002").status == "delivered"

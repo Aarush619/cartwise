@@ -13,8 +13,10 @@ from cartwise.backend import orders
 
 CONFIG = {"configurable": {"thread_id": "test"}}
 JEANS = "Your jeans (1003) were delivered on Dec 17."
-REFUNDED = "Your blue hoodie (1002) has been refunded."
-NOT_REFUNDED = "Okay, I haven't refunded the hoodie."
+READY = "Your blue hoodie (1002) can be refunded and is ready for your yes."
+HOODIE_Q = "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)?"
+REFUNDED = "Done: order 1002 (blue hoodie) is refunded, $45.00."
+NOT_REFUNDED = "Order 1002 (blue hoodie) was not refunded. If you change your mind, just ask again."
 
 
 @pytest.fixture
@@ -34,7 +36,7 @@ def ask(agent, text):
     return agent.invoke({"messages": [("user", text)]}, CONFIG)
 
 
-def jeans_and_hoodie(router, returns_reply=REFUNDED):
+def jeans_and_hoodie(router, returns_reply=READY):
     orders_model = Recording(
         scripted(tool_call("lookup_order", {"item": "jeans"}), AIMessage(JEANS))
     )
@@ -48,21 +50,22 @@ def jeans_and_hoodie(router, returns_reply=REFUNDED):
 BOTH = to("orders", "returns", requests=["where's my jeans order", "refund the hoodie"])
 
 
-def test_both_halves_run_and_the_refund_still_pauses(refunds):
+def test_both_halves_run_and_the_question_comes_last(refunds):
     router = FakeRouter(BOTH)
     agent, orders_model, returns_model = jeans_and_hoodie(router)
 
     result = ask(agent, "where's my jeans order and refund the hoodie")
 
-    # The orders half ran first, then the returns half reached the pause.
+    # Both agents answered before anything was asked; the question is last.
     assert orders_model.seen and returns_model.seen
     (pause,) = result["__interrupt__"]
-    assert pause.value["order_id"] == "1002"
+    assert pause.value["reply"] == f"{JEANS}\n\n{READY}"
+    assert pause.value["question"] == HOODIE_Q
     assert refunds == []
     assert result["turn_agents"] == ["orders", "returns"]
 
 
-def test_yes_refunds_and_one_reply_answers_both(refunds):
+def test_yes_refunds_and_says_so_after_the_answers(refunds):
     router = FakeRouter(BOTH)
     agent, _, _ = jeans_and_hoodie(router)
     ask(agent, "where's my jeans order and refund the hoodie")
@@ -70,23 +73,25 @@ def test_yes_refunds_and_one_reply_answers_both(refunds):
     result = agent.invoke(Command(resume=True), CONFIG)
 
     assert refunds == ["1002"]
-    # One reply for the customer, holding both answers in the order they asked.
-    (reply,) = latest_replies(result["messages"])
-    assert reply.text == f"{JEANS}\n\n{REFUNDED}"
-    assert result["messages"][-1].text == reply.text
-    # The yes resumed the pause; the router wasn't asked again.
+    # The joined answers, then the outcome, reported by code from the tool result.
+    assert [m.text for m in latest_replies(result["messages"])] == [
+        f"{JEANS}\n\n{READY}",
+        REFUNDED,
+    ]
+    # The yes resumed the question; the router wasn't asked again.
     assert len(router.seen) == 1
 
 
 def test_no_refunds_nothing_and_still_answers_the_order_question(refunds):
-    agent, _, _ = jeans_and_hoodie(FakeRouter(BOTH), returns_reply=NOT_REFUNDED)
-    ask(agent, "where's my jeans order and refund the hoodie")
+    agent, _, _ = jeans_and_hoodie(FakeRouter(BOTH))
+    first = ask(agent, "where's my jeans order and refund the hoodie")
 
     result = agent.invoke(Command(resume=False), CONFIG)
 
+    assert JEANS in first["__interrupt__"][0].value["reply"]
     assert refunds == []
     assert orders.get_order("1002").status == "delivered"
-    assert result["messages"][-1].text == f"{JEANS}\n\n{NOT_REFUNDED}"
+    assert result["messages"][-1].text == NOT_REFUNDED
 
 
 def test_each_agent_is_told_which_part_is_its_own(refunds):
@@ -106,24 +111,27 @@ def test_each_agent_is_told_which_part_is_its_own(refunds):
     )
 
 
-def test_refund_first_then_the_order_question_after_the_pause(refunds):
+def test_refund_asked_first_still_gets_its_question_at_the_end(refunds):
     router = FakeRouter(
         to("returns", "orders", requests=["refund the hoodie", "where are my jeans"])
     )
     agent, orders_model, _ = jeans_and_hoodie(router)
 
     paused = ask(agent, "refund the hoodie, and where are my jeans?")
-    assert paused["__interrupt__"]
-    assert orders_model.seen == []  # the orders half waits behind the pause
+
+    # The orders half ran before the question, so the jeans answer isn't held up.
+    assert orders_model.seen
+    assert paused["__interrupt__"][0].value["reply"] == f"{READY}\n\n{JEANS}"
+    assert refunds == []
 
     result = agent.invoke(Command(resume=True), CONFIG)
 
     assert refunds == ["1002"]
-    assert result["messages"][-1].text == f"{REFUNDED}\n\n{JEANS}"
+    assert result["messages"][-1].text == REFUNDED
     assert result["turn_agents"] == ["returns", "orders"]
 
 
-def test_two_asks_for_one_agent_run_as_one_ask(refunds):
+def test_two_asks_for_one_agent_run_as_one_ask_with_one_question(refunds):
     two_refunds = AIMessage(
         "",
         tool_calls=[
@@ -131,7 +139,7 @@ def test_two_asks_for_one_agent_run_as_one_ask(refunds):
             {"name": "issue_refund", "args": {"order_id": "1003"}, "id": "call_2"},
         ],
     )
-    returns_model = Recording(scripted(two_refunds, AIMessage("Both refunded.")))
+    returns_model = Recording(scripted(two_refunds, AIMessage("Both are ready for your yes.")))
     agent = cartwise(
         FakeRouter(
             to("returns", "returns", requests=["refund the hoodie", "refund the jeans"])
@@ -140,15 +148,12 @@ def test_two_asks_for_one_agent_run_as_one_ask(refunds):
     )
 
     first = ask(agent, "refund the hoodie and the jeans")
-    second = agent.invoke(Command(resume=True), CONFIG)
-    result = agent.invoke(Command(resume=True), CONFIG)
+    result = agent.invoke(Command(resume="both"), CONFIG)
 
-    # One returns run with no focus note, one pause per refund, both refunded.
-    assert first["__interrupt__"][0].value["order_id"] == "1002"
-    assert second["__interrupt__"][0].value["order_id"] == "1003"
+    # One returns run with no focus note, one question naming both, both refunded.
+    assert first["__interrupt__"][0].value["question"].endswith(", or both?")
     assert refunds == ["1002", "1003"]
     assert all("Answer only this part" not in p for p in returns_model.system_prompts())
-    assert result["messages"][-1].text == "Both refunded."
     assert result["turn_agents"] == ["returns"]
 
 
@@ -180,9 +185,7 @@ def test_the_next_turn_knows_both_agents_answered(refunds):
     agent = cartwise(
         router,
         orders=scripted(AIMessage(JEANS)),
-        returns=scripted(
-            refund_call("1002"), AIMessage(REFUNDED), AIMessage("Within 5 days.")
-        ),
+        returns=scripted(refund_call("1002"), AIMessage(READY), AIMessage("Within 5 days.")),
     )
     ask(agent, "where's my jeans order and refund the hoodie")
     agent.invoke(Command(resume=True), CONFIG)
@@ -191,10 +194,11 @@ def test_the_next_turn_knows_both_agents_answered(refunds):
 
     system, *seen = router.seen[1]
     assert "several requests at once, from the orders and the returns agents" in system.text
-    # The router saw the one joined reply, not two separate ones.
+    # The router saw the one joined reply and the outcome, not separate replies.
     assert [m.text for m in seen] == [
         "where's my jeans order and refund the hoodie",
-        f"{JEANS}\n\n{REFUNDED}",
+        f"{JEANS}\n\n{READY}",
+        REFUNDED,
         "when does the money arrive?",
     ]
 

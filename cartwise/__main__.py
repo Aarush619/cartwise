@@ -6,6 +6,7 @@ python -m cartwise "first" "second"
                                 send several messages in a row, in one conversation
 python -m cartwise --approve yes "request"
                                 the same, answering yes if a refund asks to confirm
+                                (with several to confirm: --approve both, or name one)
 """
 
 import argparse
@@ -19,32 +20,45 @@ from cartwise.llm_failover import AllModelsUnavailable
 CONFIG = {"configurable": {"thread_id": "cli"}}
 
 
-def ask_yes_no(question: str) -> bool:
-    """Ask the customer in the terminal. Anything but y or yes is a no."""
+def hint(pause: dict) -> str:
+    """How to answer: y/N for one step, words for several."""
+    return "[y/N]" if len(pause["actions"]) == 1 else "[name which, both, or none]"
+
+
+def ask_customer(pause: dict):
+    """Ask in the terminal. One step: anything but y or yes is a no. Several: the
+    words go to Cartwise, which reads which steps they approve."""
     try:
-        answer = input(f"cartwise> {question} [y/N] ").strip().lower()
+        answer = input(f"cartwise> {pause['question']} {hint(pause)} ").strip()
     except (EOFError, KeyboardInterrupt):
         print()
         return False
-    return answer in ("y", "yes")
+    if len(pause["actions"]) == 1:
+        return answer.lower() in ("y", "yes")
+    return answer
 
 
 def answer_with(approve: str):
-    """One-shot mode has nobody to ask, so --approve answers every refund pause."""
+    """One-shot mode has nobody to ask, so --approve answers every question."""
 
-    def answer(question: str) -> bool:
-        print(f"cartwise> {question} [y/N] {approve} (from --approve)")
-        return approve == "yes"
+    def answer(pause: dict):
+        print(f"cartwise> {pause['question']} {hint(pause)} {approve} (from --approve)")
+        return approve
 
     return answer
 
 
-def ask(agent, text: str, approve=ask_yes_no) -> str:
-    """Send one message, and answer any approval pauses until the agent replies."""
+def ask(agent, text: str, approve=ask_customer) -> str:
+    """Send one message, and answer any questions until the agent replies.
+
+    A question comes after the answers, so the reply so far is printed first.
+    """
     result = agent.invoke({"messages": [("user", text)]}, CONFIG)
     while result.get("__interrupt__"):
         pause = result["__interrupt__"][0].value
-        result = agent.invoke(Command(resume=approve(pause["question"])), CONFIG)
+        if pause.get("reply"):
+            print("cartwise>", pause["reply"])
+        result = agent.invoke(Command(resume=approve(pause)), CONFIG)
     return result["messages"][-1].text or "(no reply)"
 
 
@@ -74,9 +88,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--approve",
-        choices=["yes", "no"],
         default="no",
-        help="in one-shot mode, the answer to a refund pause (default: no)",
+        help="in one-shot mode, the answer to a confirmation question: yes or no, "
+        "or with several, both, none, or the item (default: no)",
     )
     args = parser.parse_args(argv)
     if any(not request.strip() for request in args.requests):

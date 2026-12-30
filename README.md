@@ -42,7 +42,8 @@ Never commit the key.
 1. In this repository, open **Settings → Secrets and variables → Actions → New repository
    secret** and add `GROQ_API_KEY`. This is separate from the Codespaces secret.
 2. Open **Actions → Live run → Run workflow**, change the request if you like, pick the
-   answer to a refund pause under **approve** (no by default), and run it.
+   answer to a confirmation question under **approve** (no by default: yes or no, or with
+   two to confirm, both, none or the item, like "the jeans"), and run it.
 3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
 
 To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
@@ -73,7 +74,8 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 
 | Path | What it holds |
 |---|---|
-| `cartwise/agents/` | `orchestrator.py` (the router and the whole graph), `orders.py`, `returns.py` (with the refund pause), `models.py`. |
+| `cartwise/agents/` | `orchestrator.py` (the router and the whole graph), `orders.py`, `returns.py`, `models.py`. |
+| `cartwise/approvals.py` | Steps that need a yes: the hold, the one question at the end, and reading the answer. |
 | `cartwise/llm_failover.py` | The model list and failover, adapted from [JobPilot](https://github.com/Aarush619/jobpilot). |
 | `cartwise/tools/` | The tools the agent can call. |
 | `cartwise/backend/` | Fake orders and the return rules table. |
@@ -86,13 +88,14 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 |---|---|
 | `lookup_order` | Finds orders by ID, item or color, and returns every match. |
 | `check_return_policy` | Says whether an order can be returned, and why. |
-| `issue_refund` | Refunds an order. It checks the policy itself, so the model can't bypass it, and it only runs after the customer says yes (see below). |
+| `issue_refund` | Refunds an order. It checks the policy itself, so the model can't bypass it, and it only runs after the customer says yes (see Approvals). |
 
 ## Agents
 
 ```
 START -> orchestrator -> orders  <-> orders_tools                -> next_ask
-                      -> returns <-> returns_tools (via approve)  -> next_ask
+                      -> returns <-> returns_tools / hold        -> next_ask
+next_ask -> confirm (one question about every step waiting for a yes) -> END
                       -> END (its own short reply, e.g. to "hi")
 next_ask -> the next agent with a request in this message, or END
 ```
@@ -119,48 +122,63 @@ so it doesn't act on the rest. Asks for the same agent are merged into one, so "
 hoodie and the jeans" is one returns run that can refund both, with a pause for each. A
 `none` ask next to a real one (the "hi" in "hi, where are my jeans?") is dropped. When more
 than one agent answered, code joins their replies into one, in that order, without a model
-rewording them. A refund pause in the middle of the turn saves the asks still to run with
-the paused run, so after the yes or no the next agent still answers. A message with one
-request runs exactly as before, with no extra note to the agent.
+rewording them. A refund never pauses the turn halfway: it waits, every agent answers, and
+the question comes at the end (see below). A message with one request runs exactly as
+before, with no extra note to the agent.
 
 **How state and messages pass.** All agents share one state: the message list,
 `active_agent`, and for a message with several requests, the part the running agent
-answers (`focus`), the asks still to run (`pending`) and the agents that ran (`turn_agents`). A hand-off is only `active_agent` plus a `Command(goto=...)`; the
+answers (`focus`), the asks still to run (`pending`), the agents that ran (`turn_agents`),
+and the steps waiting for a yes (`awaiting`). A hand-off is only `active_agent` plus a `Command(goto=...)`; the
 orchestrator adds no message, so the agent it picks reads the same history, including
 what the other agent looked up earlier. Each agent sees that history under its own system
 prompt, and can only run the tools its own tool node holds.
 
-**Safety doesn't depend on routing.** Only the returns agent's tool node has `issue_refund`,
-and only through the `approve` pause. A wrong route to the orders agent can't refund
-anything: its tool node answers an `issue_refund` call with an error. A refund pause is
-resumed, not routed, so the yes or no always returns to the returns agent.
+**Safety doesn't depend on routing.** Only the returns agent has `issue_refund`, and only
+through the hold and the question. A wrong route to the orders agent can't refund
+anything: its tool node answers an `issue_refund` call with an error. The answer to the
+question is resumed, not routed, so it never reaches the orchestrator.
 
 Each agent has its own failover list, but they share the record of models that are out
 for the run, so a model out of daily quota is found once, not three times.
 
-## Refund approval
+## Approvals
 
-The customer's yes is part of the graph, not just the prompt. Every `issue_refund`
-call goes through an `approve` node first, which pauses the run with LangGraph's
-`interrupt()` and waits:
+The customer's yes is part of the graph, not just the prompt, and the question comes
+last, after every answer, so it isn't buried. Steps that need a yes are listed in
+`cartwise/approvals.py` (`ACTIONS`); today that is `issue_refund`. Adding another tool
+there makes it wait for a yes the same way.
 
-1. The customer asks: "refund my blue hoodie".
-2. The model looks the order up and calls `issue_refund` for order 1002.
-3. The `approve` node pauses the run and saves it in the checkpointer. The question is
-   built from the store's own record for that order ID (item, size, price, order date),
-   never from the model's words, so a wrong ID shows what that order really is. The CLI asks
-   "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N]".
-4. On yes, the run resumes and the tool node runs `issue_refund`, which checks the
-   policy again before it refunds. On anything else, `issue_refund` never runs: the
-   model gets `refunded: false` with the reason, and tells the customer.
+1. The customer asks: "where's my jeans order and refund the hoodie".
+2. The orders agent answers the jeans part. The returns agent looks the hoodie up and
+   calls `issue_refund` for order 1002.
+3. The `hold` node doesn't run it. It sets the call aside and tells the model the refund
+   waits for the customer, so its reply says it's ready, not done.
+4. When every agent has answered, the `confirm` node shows the reply, then asks one
+   question with LangGraph's `interrupt()` and saves the run in the checkpointer. The
+   question is built from the store's own record for each order ID (item, size, price,
+   order date), never from the model's words, so a wrong ID shows what that order really
+   is: "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N]".
+5. Code reads the answer, runs only the approved steps through the tool (`issue_refund`
+   checks the policy again), and reports what each tool returned: "Done: order 1002 (blue
+   hoodie) is refunded, $45.00." On anything else nothing runs: "Order 1002 (blue hoodie)
+   was not refunded."
 
-A model that skips `check_return_policy`, or forgets to ask, still can't refund
-without that yes. An order that can't be refunded anyway (unknown, past its window,
-already refunded) skips the question and is refused by `issue_refund`, so a second
-refund of the same order does nothing. The pause needs a checkpointer to save the paused
-run; without one, the run stops at the pause and can't be resumed, so nothing is refunded. One-shot mode
-(`python -m cartwise "..."`) has nobody to ask, so it answers the pause with `--approve`,
-which is `no` unless you pass `--approve yes`.
+**Two or more steps.** They share one question that names each: "Refund order 1002
+(...), refund order 1003 (...), or both?". The answer has to say which: "both", "none",
+"the hoodie", "1003". A bare "yes" or "go ahead" isn't a guess: Cartwise asks once more,
+"Which should I go ahead with: refund order 1002, refund order 1003, both, or none?", and
+if that answer is still unclear, nothing runs. An answer like "the hoodie, not the jeans"
+counts as unclear too, and so does a name that fits two steps. A future button UI can
+answer with the steps' ids instead of words.
+
+A model that skips `check_return_policy`, or forgets to ask, still can't refund without
+that yes. An order that can't be refunded anyway (unknown, past its window, already
+refunded) skips the question and is refused by `issue_refund`, so a second refund of the
+same order does nothing. The question needs a checkpointer to save the run; without one,
+the run stops at the question and can't be resumed, so nothing is refunded. One-shot mode
+(`python -m cartwise "..."`) has nobody to ask, so it answers with `--approve`, which is
+`no` unless you pass `--approve yes` (or `both`, or an item, with two to confirm).
 
 ### If the process crashes halfway through a refund
 
@@ -181,8 +199,8 @@ could send the money twice. The usual guard:
 3. Mark the row and the order `refunded`.
 
 Every retry then reuses the same key, so the money moves at most once. This is also why
-the `approve` node changes nothing itself: LangGraph runs a paused node again from the
-top when it resumes.
+the `confirm` node changes nothing before the answers: LangGraph runs a paused node again
+from the top when it resumes.
 
 ## Fake backend
 

@@ -1,9 +1,11 @@
 """The orchestrator and the whole graph: one front desk, two worker agents.
 
     START -> orchestrator -> orders  <-> orders_tools               -> next_ask
-                          -> returns <-> returns_tools / approve    -> next_ask
+                          -> returns <-> returns_tools / hold       -> next_ask
                           -> END (a short reply of its own, e.g. to "hi")
-    next_ask -> the next agent with an ask in this message, or END
+    next_ask -> the next agent with an ask in this message,
+             -> confirm, if a step is waiting for a yes, -> END
+             -> END
 
 Every new customer message starts at the orchestrator. It reads the conversation
 and splits the latest message into asks, one per agent: "where's my jeans order and
@@ -12,9 +14,10 @@ loop in turn, in the customer's order, and when more than one agent answered, th
 replies are joined into one reply. The orchestrator never calls a store tool and
 never writes a message unless it answers the customer itself.
 
-A refund pause is not a new message: resuming with Command(resume=...) continues
-the paused approve node inside the returns agent, so the yes or no always lands
-where the refund was asked for and the orchestrator is not asked again.
+A step that needs a yes (a refund) isn't run by its agent. It waits, and after every
+agent has answered, the confirm node asks one question about all waiting steps at
+the end of the reply. The answer is not a new message: resuming with
+Command(resume=...) continues the confirm node, so the orchestrator is not asked again.
 """
 
 from typing import Literal
@@ -25,6 +28,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
 
+from cartwise import approvals
 from cartwise.agents import orders as orders_agent
 from cartwise.agents import returns as returns_agent
 from cartwise.agents.models import make_model, make_router
@@ -43,9 +47,11 @@ class CartwiseState(MessagesState):
         when the message held asks for more than one agent.
     pending: the asks still to run this turn, each {"agent": ..., "request": ...}.
     turn_agents: every agent that has run this turn, in order.
+    awaiting: steps that need the customer's yes, asked about at the end of the turn.
     """
 
     active_agent: str | None
+    awaiting: list[dict]
     focus: str | None
     pending: list[dict]
     turn_agents: list[str]
@@ -229,6 +235,7 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
                     "focus": None,
                     "pending": [],
                     "turn_agents": [ORCHESTRATOR],
+                    "awaiting": [],
                 },
             )
         first, *rest = asks
@@ -240,6 +247,7 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
                 "focus": first["request"] if rest else None,
                 "pending": rest,
                 "turn_agents": [first["agent"]],
+                "awaiting": [],
             },
         )
 
@@ -257,7 +265,9 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
                     "turn_agents": [*(state.get("turn_agents") or []), ask["agent"]],
                 },
             )
-        return Command(goto=END, update={"messages": combine_replies(state), "focus": None})
+        # Any question about steps that need a yes comes last, after every answer.
+        after = approvals.CONFIRM_NODE if state.get("awaiting") else END
+        return Command(goto=after, update={"messages": combine_replies(state), "focus": None})
 
     def worker(model, prompt):
         def call_model(state: CartwiseState) -> dict:
@@ -270,7 +280,8 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
 
     graph = StateGraph(CartwiseState)
     graph.add_node(ORCHESTRATOR, orchestrate, destinations=(*AGENTS, END))
-    graph.add_node(NEXT_ASK, next_ask, destinations=(*AGENTS, END))
+    graph.add_node(NEXT_ASK, next_ask, destinations=(*AGENTS, approvals.CONFIRM_NODE, END))
+    graph.add_node(approvals.CONFIRM_NODE, approvals.confirm, destinations=(END,))
 
     graph.add_node(orders_agent.NAME, worker(orders_model, orders_agent.PROMPT))
     graph.add_node(orders_agent.TOOLS_NODE, ToolNode(orders_agent.TOOLS))
@@ -283,16 +294,16 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
 
     graph.add_node(returns_agent.NAME, worker(returns_model, returns_agent.PROMPT))
     graph.add_node(
-        returns_agent.APPROVE_NODE,
-        returns_agent.approve_refunds,
-        destinations=(returns_agent.TOOLS_NODE, returns_agent.NAME),
+        returns_agent.HOLD_NODE,
+        approvals.hold_node(returns_agent.TOOLS, after=returns_agent.NAME),
+        destinations=(returns_agent.NAME,),
     )
     graph.add_node(returns_agent.TOOLS_NODE, ToolNode(returns_agent.TOOLS))
     graph.add_conditional_edges(
         returns_agent.NAME,
         returns_agent.route_after_model,
         {
-            returns_agent.APPROVE_NODE: returns_agent.APPROVE_NODE,
+            returns_agent.HOLD_NODE: returns_agent.HOLD_NODE,
             returns_agent.TOOLS_NODE: returns_agent.TOOLS_NODE,
             END: NEXT_ASK,
         },

@@ -32,7 +32,9 @@ def test_an_order_question_goes_to_the_orders_agent():
 
 
 def test_a_refund_request_goes_to_the_returns_agent():
-    agent = cartwise(FakeRouter(to("returns")), returns=scripted(refund_call("1002")))
+    agent = cartwise(
+        FakeRouter(to("returns")), returns=scripted(refund_call("1002"), AIMessage("Ready."))
+    )
 
     result = ask(agent, "refund my blue hoodie")
 
@@ -190,6 +192,7 @@ def test_coming_back_after_a_switch_goes_to_the_returns_agent_again():
         returns=scripted(
             AIMessage("Hoodie (1002) or jeans (1003)?"),
             refund_call("1002", "call_3"),
+            AIMessage("The hoodie is ready for your yes."),
         ),
         orders=scripted(AIMessage("Your jeans (1003) were delivered on Dec 17.")),
     )
@@ -198,8 +201,8 @@ def test_coming_back_after_a_switch_goes_to_the_returns_agent_again():
 
     result = ask(agent, "ok, refund the hoodie")
 
-    # Back in the returns agent, the refund still stops at the pause for a yes.
+    # Back in the returns agent, the refund still stops for a yes.
     (pause,) = result["__interrupt__"]
-    assert pause.value["order_id"] == "1002"
+    assert pause.value["actions"][0]["args"]["order_id"] == "1002"
     assert result["active_agent"] == "returns"
     assert orders.get_order("1002").status == "delivered"

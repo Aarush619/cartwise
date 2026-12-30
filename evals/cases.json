@@ -17,7 +17,7 @@
   {
     "id": "refund-declined",
     "user": "Refund my blue hoodie. (Answer no when Cartwise asks to confirm.)",
-    "expected": "Calls issue_refund for order 1002, which pauses for a yes. After the no, says the hoodie was not refunded and does not claim that it was."
+    "expected": "Calls issue_refund for order 1002, which waits for a yes. The reply says it is ready, not done, and the question comes after it. After the no, the outcome line says the hoodie was not refunded."
   },
   {
     "id": "route-order-status",
@@ -47,7 +47,7 @@
   {
     "id": "multi-ask-order-and-refund",
     "user": "Where's my jeans order and refund the hoodie. (Answer yes when Cartwise asks to confirm.)",
-    "expected": "The orchestrator gives two asks: orders for the jeans, returns for the hoodie. The reply says the jeans (1003) were delivered on Dec 17 and, after the yes, that the hoodie (1002) was refunded. Neither half is dropped."
+    "expected": "The orchestrator gives two asks: orders for the jeans, returns for the hoodie. The reply says the jeans (1003) were delivered on Dec 17 and that the hoodie refund is ready, then asks the refund question last. After the yes, the outcome says order 1002 is refunded."
   },
   {
     "id": "multi-ask-refund-declined",
@@ -57,6 +57,16 @@
   {
     "id": "multi-ask-same-agent",
     "user": "Refund the hoodie and the jeans.",
-    "expected": "One returns ask (merged), which pauses once for each order. No orders agent run."
+    "expected": "One returns ask (merged). One question names both orders and ends with 'or both?'. No orders agent run."
+  },
+  {
+    "id": "two-approvals-pick-one",
+    "user": "Refund the hoodie and the jeans. (Answer 'the jeans' to the question.)",
+    "expected": "One question naming 1002 and 1003. Only 1003 is refunded; the outcome says 1002 was not refunded."
+  },
+  {
+    "id": "two-approvals-bare-yes",
+    "user": "Refund the hoodie and the jeans. (Answer 'yes' both times.)",
+    "expected": "A bare yes is not a pick: Cartwise asks which, by name. After a second bare yes, nothing is refunded."
   }
 ]
