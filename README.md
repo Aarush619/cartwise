@@ -1,8 +1,9 @@
 # Cartwise
 
 A retail assistant built with [LangGraph](https://github.com/langchain-ai/langgraph).
-It is meant to grow into a multi-agent system. Today it has one support agent with
-three tools and a fake in-memory backend. There is no RAG: every fact comes from a tool.
+It is a small multi-agent system: an orchestrator hands each customer message to an
+orders agent or a returns agent, over a fake in-memory backend. There is no RAG: every
+fact comes from a tool.
 
 ## Setup
 
@@ -45,6 +46,9 @@ Never commit the key.
 3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
 
 To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
+Pass more than one to send them in a row in the same conversation, for example
+`python -m cartwise "refund the blue thing" "wait, where's my jeans order?"`. After each
+reply it prints which agent answered. The **then** box in the live run sends a second message.
 
 ## Models
 
@@ -69,12 +73,12 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 
 | Path | What it holds |
 |---|---|
-| `cartwise/agents/` | LangGraph agents. `support.py` is the only one so far. |
+| `cartwise/agents/` | `orchestrator.py` (the router and the whole graph), `orders.py`, `returns.py` (with the refund pause), `models.py`. |
 | `cartwise/llm_failover.py` | The model list and failover, adapted from [JobPilot](https://github.com/Aarush619/jobpilot). |
 | `cartwise/tools/` | The tools the agent can call. |
 | `cartwise/backend/` | Fake orders and the return rules table. |
 | `evals/` | Eval cases. There is no runner yet. |
-| `tests/` | Tests for the backend, the tools, the failover, the graph wiring, the refund approval and the command line. |
+| `tests/` | Tests for the backend, the tools, the failover, the routing, the refund approval and the command line. |
 
 ## Tools
 
@@ -84,6 +88,41 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 | `check_return_policy` | Says whether an order can be returned, and why. |
 | `issue_refund` | Refunds an order. It checks the policy itself, so the model can't bypass it, and it only runs after the customer says yes (see below). |
 
+## Agents
+
+```
+START -> orchestrator -> orders  <-> orders_tools                -> END
+                      -> returns <-> returns_tools (via approve)  -> END
+                      -> END (its own short reply, e.g. to "hi")
+```
+
+| Agent | Tools | Job |
+|---|---|---|
+| orchestrator | none | Reads the conversation and picks who handles the latest message. |
+| orders | `lookup_order` | Finds orders and says where they are. Can't change anything. |
+| returns | `lookup_order`, `check_return_policy`, `issue_refund` | Returns and refunds, with the pause below. |
+
+**How the orchestrator decides.** Every new customer message starts at the orchestrator.
+Its model answers with a `Route` object (`agent` is `orders`, `returns` or `none`), not
+with free text or a tool call, so the choice is a typed value that code checks. It reads
+only the customer's messages and the replies they saw, plus one line saying which agent
+replied last, so a short answer like "the hoodie" goes back to the agent that asked.
+Anything that isn't a valid `Route` gets a fixed "orders or returns?" reply and runs no tool.
+
+**How state and messages pass.** All agents share one state: the message list and
+`active_agent`. A hand-off is only `active_agent` plus a `Command(goto=...)`; the
+orchestrator adds no message, so the agent it picks reads the same history, including
+what the other agent looked up earlier. Each agent sees that history under its own system
+prompt, and can only run the tools its own tool node holds.
+
+**Safety doesn't depend on routing.** Only the returns agent's tool node has `issue_refund`,
+and only through the `approve` pause. A wrong route to the orders agent can't refund
+anything: its tool node answers an `issue_refund` call with an error. A refund pause is
+resumed, not routed, so the yes or no always returns to the returns agent.
+
+Each agent has its own failover list, but they share the record of models that are out
+for the run, so a model out of daily quota is found once, not three times.
+
 ## Refund approval
 
 The customer's yes is part of the graph, not just the prompt. Every `issue_refund`
@@ -92,8 +131,10 @@ call goes through an `approve` node first, which pauses the run with LangGraph's
 
 1. The customer asks: "refund my blue hoodie".
 2. The model looks the order up and calls `issue_refund` for order 1002.
-3. The `approve` node pauses the run and saves it in the checkpointer. The CLI asks
-   "Refund order 1002 (blue hoodie)? [y/N]".
+3. The `approve` node pauses the run and saves it in the checkpointer. The question is
+   built from the store's own record for that order ID (item, size, price, order date),
+   never from the model's words, so a wrong ID shows what that order really is. The CLI asks
+   "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)? [y/N]".
 4. On yes, the run resumes and the tool node runs `issue_refund`, which checks the
    policy again before it refunds. On anything else, `issue_refund` never runs: the
    model gets `refunded: false` with the reason, and tells the customer.
@@ -131,6 +172,7 @@ top when it resumes.
 ## Fake backend
 
 - All orders belong to one customer and reset when the process restarts.
+- Each order has a price, and a size where the item has one (not headphones or gift cards).
 - The store's date is fixed at 2026-12-21, so return windows don't drift.
 - Return windows count from the order date: 30 days for apparel and footwear, 15 for
   electronics. Gift cards are final sale.
@@ -138,5 +180,6 @@ top when it resumes.
 ## Next
 
 1. Return flow end to end
-2. Eval runner
-3. More agents
+2. Eval runner, including the routing cases
+3. Let a worker agent hand a request back to the orchestrator mid-turn (today the
+   next customer message is routed again instead)

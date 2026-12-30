@@ -1,7 +1,9 @@
-"""Talk to the support agent.
+"""Talk to Cartwise: an orchestrator with an orders agent and a returns agent.
 
 python -m cartwise              chat
 python -m cartwise "request"    send one request, print the reply and exit
+python -m cartwise "first" "second"
+                                send several messages in a row, in one conversation
 python -m cartwise --approve yes "request"
                                 the same, answering yes if a refund asks to confirm
 """
@@ -11,7 +13,7 @@ import argparse
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from cartwise.agents.support import build_agent
+from cartwise.agents.orchestrator import build_agent
 from cartwise.llm_failover import AllModelsUnavailable
 
 CONFIG = {"configurable": {"thread_id": "cli"}}
@@ -64,7 +66,12 @@ def chat(agent) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m cartwise")
-    parser.add_argument("request", nargs="?", help="send one request and exit")
+    parser.add_argument(
+        "requests",
+        nargs="*",
+        metavar="request",
+        help="send these messages in order, in one conversation, and exit",
+    )
     parser.add_argument(
         "--approve",
         choices=["yes", "no"],
@@ -72,24 +79,25 @@ def main(argv: list[str] | None = None) -> None:
         help="in one-shot mode, the answer to a refund pause (default: no)",
     )
     args = parser.parse_args(argv)
-    request = args.request
-    if request is not None and not request.strip():
-        parser.error("the request is empty")
+    if any(not request.strip() for request in args.requests):
+        parser.error("a request is empty")
 
     try:
         agent = build_agent(checkpointer=InMemorySaver())
     except RuntimeError as err:  # no API key set
         raise SystemExit(str(err)) from None
 
-    if request is None:
+    if not args.requests:
         chat(agent)
         return
-    print("you>", request)
-    try:
-        print("cartwise>", ask(agent, request, approve=answer_with(args.approve)))
-    except AllModelsUnavailable as err:
-        raise SystemExit(f"No model is available: {err}") from None
-
+    for request in args.requests:
+        print("you>", request)
+        try:
+            print("cartwise>", ask(agent, request, approve=answer_with(args.approve)))
+        except AllModelsUnavailable as err:
+            raise SystemExit(f"No model is available: {err}") from None
+        # Which agent the orchestrator picked, so a live run shows the routing.
+        print(f"[answered by: {agent.get_state(CONFIG).values.get('active_agent')}]")
 
 if __name__ == "__main__":
     main()

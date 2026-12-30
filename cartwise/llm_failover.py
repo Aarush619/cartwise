@@ -52,7 +52,11 @@ def classify(err: Exception) -> str:
         daily = mentions("per day", "(rpd)", "(tpd)", "daily", "quota")
         return "dead" if daily else "skip"
     # One malformed reply says nothing about the next call.
-    if mentions("tool_use_failed", "json_validate_failed", "output_parse_failed"):
+    # OutputParserException: the orchestrator's structured answer didn't parse.
+    if mentions(
+        "tool_use_failed", "json_validate_failed", "output_parse_failed",
+        "outputparserexception",
+    ):
         return "skip"
     # Any other 4xx (no access, retired model, bad key, subscription needed) means this
     # model won't work today.
@@ -83,9 +87,11 @@ class FailoverModel:
     make_model(name) builds one candidate, on first use.
     """
 
-    def __init__(self, models, make_model, log=print):
+    def __init__(self, models, make_model, log=print, dead=None):
         self.models = [m for m in models if has_key(m)]
-        self.dead: set[str] = set()  # out for the rest of this run
+        # Out for the rest of this run. Pass one set to several FailoverModels (one per
+        # agent) so a model found out of daily quota is skipped by all of them.
+        self.dead: set[str] = set() if dead is None else dead
         self.last_used: str | None = None
         self._make = make_model
         self._clients = {}

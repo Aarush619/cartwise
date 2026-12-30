@@ -2,7 +2,9 @@
 
 import pytest
 
-from cartwise.agents.support import make_model
+from cartwise.agents import orders, returns
+from cartwise.agents.models import make_model, make_router
+from cartwise.agents.orchestrator import Route
 from cartwise.llm_failover import (
     DEFAULT_MODELS,
     AllModelsUnavailable,
@@ -83,10 +85,23 @@ def test_no_key_at_all_names_the_one_to_set(monkeypatch):
 
 
 @pytest.mark.parametrize("name", DEFAULT_MODELS)
-def test_every_default_model_can_be_built_with_the_tools(name, monkeypatch):
+def test_every_default_model_can_be_built_for_each_agent(name, monkeypatch):
     monkeypatch.setenv("MISTRAL_API_KEY", "fake")
     monkeypatch.setenv("GOOGLE_API_KEY", "fake")
-    assert make_model(name)
+    assert make_model(name, orders.TOOLS)
+    assert make_model(name, returns.TOOLS)
+    assert make_router(name, Route)
+
+
+def test_agents_sharing_a_dead_set_skip_a_model_found_out_of_quota():
+    dead = set()
+    out_of_quota = FakeModel(DAILY_LIMIT)
+    first = FailoverModel([FIRST, SECOND], {FIRST: out_of_quota, SECOND: FakeModel("a")}.get, log=lambda _: None, dead=dead)
+    second = FailoverModel([FIRST, SECOND], {FIRST: out_of_quota, SECOND: FakeModel("b")}.get, log=lambda _: None, dead=dead)
+
+    assert first.invoke([]) == "a"
+    assert second.invoke([]) == "b"
+    assert out_of_quota.calls == 1  # the second agent never tried it
 
 
 def test_daily_limit_moves_on_and_is_remembered():
