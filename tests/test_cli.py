@@ -43,7 +43,43 @@ def test_one_request_prints_the_reply(monkeypatch, capsys):
         agent="orders",
     )
     cli.main(["the blue thing"])
-    assert capsys.readouterr().out == "you> the blue thing\ncartwise> Which one?\n"
+    assert capsys.readouterr().out == (
+        "you> the blue thing\ncartwise> Which one?\n[answered by: orders]\n"
+    )
+
+
+def test_several_requests_share_one_conversation_and_show_the_agent(monkeypatch, capsys):
+    class Switch:
+        """Routes the first message to returns and the second to orders."""
+
+        def __init__(self):
+            self.routes = iter(["returns", "orders"])
+            self.seen = []
+
+        def invoke(self, messages):
+            self.seen.append([m.text for m in messages[1:]])
+            return {"agent": next(self.routes)}
+
+    router = Switch()
+    monkeypatch.setattr(
+        cli,
+        "build_agent",
+        lambda checkpointer: build_agent(
+            router=router,
+            returns_model=GenericFakeChatModel(messages=iter([AIMessage("Hoodie or jeans?")])),
+            orders_model=GenericFakeChatModel(messages=iter([AIMessage("Delivered Dec 17.")])),
+            checkpointer=checkpointer,
+        ),
+    )
+
+    cli.main(["refund the blue thing", "wait, where's my jeans order?"])
+
+    assert capsys.readouterr().out == (
+        "you> refund the blue thing\ncartwise> Hoodie or jeans?\n[answered by: returns]\n"
+        "you> wait, where's my jeans order?\ncartwise> Delivered Dec 17.\n[answered by: orders]\n"
+    )
+    # The second message was routed with the first turn in view.
+    assert router.seen[1] == ["refund the blue thing", "Hoodie or jeans?", "wait, where's my jeans order?"]
 
 
 def test_one_request_fails_when_no_model_is_available(monkeypatch):

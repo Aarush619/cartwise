@@ -46,6 +46,9 @@ Never commit the key.
 3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
 
 To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
+Pass more than one to send them in a row in the same conversation, for example
+`python -m cartwise "refund the blue thing" "wait, where's my jeans order?"`. After each
+reply it prints which agent answered. The **then** box in the live run sends a second message.
 
 ## Models
 

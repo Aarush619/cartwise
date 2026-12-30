@@ -8,6 +8,10 @@ on:
         description: What to ask Cartwise (this repo's logs are public)
         required: true
         default: the blue thing I ordered last week
+      then:
+        description: Optional second message in the same conversation (logs are public)
+        required: false
+        default: ""
       approve:
         description: Answer if Cartwise asks to confirm a refund (orders are fake)
         type: choice
@@ -33,4 +37,10 @@ jobs:
           # Passed through the environment so the text is never run as shell code.
           QUERY: ${{ inputs.query }}
           APPROVE: ${{ inputs.approve }}
-        run: python -m cartwise --approve "$APPROVE" -- "$QUERY"
+          THEN: ${{ inputs.then }}
+        run: |
+          if [ -n "$THEN" ]; then
+            python -m cartwise --approve "$APPROVE" -- "$QUERY" "$THEN"
+          else
+            python -m cartwise --approve "$APPROVE" -- "$QUERY"
+          fi
