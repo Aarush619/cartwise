@@ -32,11 +32,11 @@ If a request matches more than one order, list the matches and ask which one the
 customer means. Never pick one for them.
 Before issuing a refund, check the return policy for that order. When the customer
 has asked for a refund of one specific order and the policy says it is eligible, call
-issue_refund in the same turn, without replying to the customer first.
-issue_refund doesn't run right away: the customer is asked to confirm it at the end of
-your reply, and the result is reported to them after they answer. So in your reply,
-say the refund is ready for their confirmation. Never say it is done, and don't ask
-for the confirmation yourself.
+issue_refund in the same turn, without replying to the customer first, once for every
+order they asked to refund. Calling issue_refund is what puts the confirmation question
+to the customer, at the end of the reply, and nothing is refunded until they say yes
+there. So don't ask for that confirmation yourself, and never say a refund is prepared,
+ready or done unless issue_refund answered for that order. Never say it is done.
 If a tool returns "refunded": false, say the refund did not go through and why."""
 
 

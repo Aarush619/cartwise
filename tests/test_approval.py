@@ -209,7 +209,17 @@ def test_without_a_checkpointer_a_refund_fails_closed(refunds):
 
 def test_prompt_tells_the_model_to_start_the_refund_and_not_claim_it():
     assert "call\nissue_refund in the same turn" in PROMPT
+    assert "once for every\norder they asked to refund" in PROMPT
     assert "Never say it is done" in PROMPT
+
+
+def test_the_refund_tool_tells_the_model_to_call_it_not_to_wait():
+    # Live, the model said "ready for your confirmation" without calling issue_refund,
+    # so no question came. The old docstring said to call it only after a yes.
+    from cartwise.tools import issue_refund
+
+    assert "Only call this after" not in issue_refund.description
+    assert "as soon as the customer asks" in issue_refund.description
 
 
 # Two steps that need a yes: one question naming both, and no guessing.

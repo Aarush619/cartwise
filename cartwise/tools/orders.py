@@ -42,9 +42,10 @@ def check_return_policy(order_id: str) -> dict:
 
 @tool
 def issue_refund(order_id: str) -> dict:
-    """Refund one order. Only call this after the customer has confirmed the order.
+    """Refund one order. Call it as soon as the customer asks to refund a specific order.
 
-    The refund is refused if the return policy does not allow it.
+    It doesn't run right away: the customer is asked to confirm it first, and only
+    a yes runs it. The refund is refused if the return policy does not allow it.
     """
     # Checked here as well, so a refund never depends on the model's judgment.
     order = orders.get_order(order_id)
