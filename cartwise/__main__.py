@@ -7,6 +7,9 @@ python -m cartwise "first" "second"
 python -m cartwise --approve yes "request"
                                 the same, answering yes if a refund asks to confirm
                                 (with several to confirm: --approve both, or name one)
+python -m cartwise --fault timeout_after_pay --approve yes "refund order 1002"
+                                the same, with the fake payment backend failing on
+                                purpose (see cartwise/backend/faults.py)
 """
 
 import argparse
@@ -15,6 +18,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from cartwise.agents.orchestrator import build_agent
+from cartwise.backend import faults, payments, refunds
 from cartwise.llm_failover import AllModelsUnavailable
 
 CONFIG = {"configurable": {"thread_id": "cli"}}
@@ -62,6 +66,25 @@ def ask(agent, text: str, approve=ask_customer) -> str:
     return result["messages"][-1].text or "(no reply)"
 
 
+def refund_report() -> list[str]:
+    """What each refund really did, from the store's ledger and the payment
+    provider, so a live run with a fault shows the retries and one payment."""
+    lines = []
+    for _key, order_id, status, tries in refunds.report():
+        state = "done" if status == "done" else "still pending"
+        times = len(payments.paid_for(order_id))
+        lines.append(
+            f"[refund of order {order_id}: {state} after {tries} tries, "
+            f"money moved {times} time(s)]"
+        )
+    return lines
+
+
+def fault_times(point: str) -> int:
+    """"down" stays down past every retry; the others fail once."""
+    return 99 if point == "down" else 1
+
+
 def chat(agent) -> None:
     print("Cartwise support. Press Ctrl+D to quit.")
     while True:
@@ -92,7 +115,16 @@ def main(argv: list[str] | None = None) -> None:
         help="in one-shot mode, the answer to a confirmation question: yes or no, "
         "or with several, both, none, or the item (default: no)",
     )
+    parser.add_argument(
+        "--fault",
+        choices=["none", *faults.POINTS],
+        default="none",
+        help="make the fake payment backend fail on purpose (default: none)",
+    )
     args = parser.parse_args(argv)
+    if args.fault != "none":
+        faults.inject(args.fault, fault_times(args.fault))
+        print(f"[fault: {args.fault}]")
     if any(not request.strip() for request in args.requests):
         parser.error("a request is empty")
 
@@ -114,6 +146,8 @@ def main(argv: list[str] | None = None) -> None:
         state = agent.get_state(CONFIG).values
         answered_by = state.get("turn_agents") or [state.get("active_agent")]
         print(f"[answered by: {', '.join(map(str, answered_by))}]")
+    for line in refund_report():
+        print(line)
 
 if __name__ == "__main__":
     main()

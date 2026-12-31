@@ -43,7 +43,8 @@ Never commit the key.
    secret** and add `GROQ_API_KEY`. This is separate from the Codespaces secret.
 2. Open **Actions → Live run → Run workflow**, change the request if you like, pick the
    answer to a confirmation question under **approve** (no by default: yes or no, or with
-   two to confirm, both, none or the item, like "the jeans"), and run it.
+   two to confirm, both, none or the item, like "the jeans"), optionally pick a **fault** for
+   the fake payment backend (see Tool failures and retries), and run it.
 3. The reply is in the log of the **Ask Cartwise** step. Logs of a public repository are public.
 
 To send one request from a terminal: `python -m cartwise "the blue thing I ordered last week"`.
@@ -78,7 +79,8 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 | `cartwise/approvals.py` | Steps that need a yes: the hold, the one question at the end, and reading the answer. |
 | `cartwise/llm_failover.py` | The model list and failover, adapted from [JobPilot](https://github.com/Aarush619/jobpilot). |
 | `cartwise/tools/` | The tools the agent can call. |
-| `cartwise/backend/` | Fake orders and the return rules table. |
+| `cartwise/backend/` | Fake orders, the return rules table, the refund ledger, a fake payment provider and the failures it makes on purpose. |
+| `cartwise/retry.py` | Bounded retries with backoff, for calls that can't do the work twice. |
 | `evals/` | Eval cases. There is no runner yet. |
 | `tests/` | Tests for the backend, the tools, the failover, the routing, the refund approval and the command line. |
 
@@ -180,27 +182,40 @@ the run stops at the question and can't be resumed, so nothing is refunded. One-
 (`python -m cartwise "..."`) has nobody to ask, so it answers with `--approve`, which is
 `no` unless you pass `--approve yes` (or `both`, or an item, with two to confirm).
 
-### If the process crashes halfway through a refund
+## Tool failures and retries
 
-Today a refund is one dictionary write in one process, so there is no halfway: either
-the order is marked refunded or nothing happened, and a crash wipes every order back
-to the seed data anyway.
+A refund crosses two systems: the payment provider moves the money, then the store
+marks the order refunded. Either can fail halfway, so a refund is built to be retried
+safely and paid at most once.
 
-A real store would have two steps in two systems: send the money back through the
-payment provider, then mark the order refunded in the database. A crash between them,
-or LangGraph re-running the tool node when a run is resumed from its last checkpoint,
-could send the money twice. The usual guard:
+1. **One key per refund.** When `issue_refund` is put aside for the customer's yes, the
+   hold node saves an idempotency key with it, `refund-1002`. It is one key per order,
+   never random: every retry, a rerun after a crash, or the customer asking again a
+   turn later must carry the same key. The model never sees it (`InjectedToolArg`).
+2. **Claim it atomically.** The store's ledger (`cartwise/backend/refunds.py`) writes
+   `pending` for a new key under a lock, before any money moves. A second attempt with
+   the same key while the first is still paying gets "in progress" and pays nothing.
+3. **Pay with the same key.** The fake provider (`cartwise/backend/payments.py`) dedups
+   by key, like Stripe, so even a ledger that forgot everything can't pay twice.
+4. **Write `done`.** Then the order is marked refunded.
+5. **Recover from a dead attempt.** A retry that finds `pending` with no live attempt
+   asks the provider whether that key went through. Found: finish step 4. Not found:
+   pay. The provider is the final word, because the store can pay and crash before
+   step 4.
+6. **Retry, bounded.** Timeouts and dropped connections are retried 3 times with
+   backoff (0.5 s, then 1 s, `cartwise/retry.py`). Other errors are not retried.
+7. **Be honest when it runs out.** The customer hears that the refund couldn't be
+   confirmed and won't be paid twice, never that it is done. Asking again later reuses
+   the key and finds out.
 
-1. Before moving money, write a refund row keyed by the order ID (unique), with
-   status `pending`. If the row already exists, this is a retry: don't create a new one.
-2. Call the payment provider with an idempotency key taken from that row, such as
-   `refund-1002`. Providers like Stripe return the first refund again for a repeated
-   key instead of making a new one.
-3. Mark the row and the order `refunded`.
-
-Every retry then reuses the same key, so the money moves at most once. This is also why
-the `confirm` node changes nothing before the answers: LangGraph runs a paused node again
-from the top when it resumes.
+The fake backend fails on purpose (`cartwise/backend/faults.py`): `timeout_before_pay`,
+`timeout_after_pay` (paid, reply lost), `crash_after_pay` (paid, "done" never written)
+and `down`. `tests/test_retries.py` checks the provider's record of money moved: one
+refund for every fault, for two attempts at once, and for Cartwise itself crashing after
+paying and rerunning the confirm node. Try one with
+`python -m cartwise --fault timeout_after_pay --approve yes "refund order 1002"`, or the
+**fault** box in the live run. It prints how many tries each refund took and how many
+times money moved.
 
 ## Fake backend
 

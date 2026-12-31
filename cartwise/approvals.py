@@ -29,6 +29,7 @@ from langgraph.types import Command, interrupt
 
 from cartwise.backend import orders, policy
 from cartwise.tools import issue_refund
+from cartwise.tools.orders import refund_key
 
 CONFIRM_NODE = "confirm"
 
@@ -55,6 +56,9 @@ class Action:
     names: Callable[[dict], list[str]]  # words that pick it out in an answer
     done_line: Callable[[dict, dict], str]  # from the args and the tool's result
     declined_line: Callable[[dict], str]
+    # The idempotency key, made when the call is put aside and saved with it, so
+    # every run of the approved call (retries, a resume after a crash) reuses it.
+    key: Callable[[dict], str] | None = None
 
 
 def _order(args) -> orders.Order | None:
@@ -83,6 +87,13 @@ def _refund_done(args, result) -> str:
     name = f"order {result.get('order_id')} ({order.color} {order.item})" if order else "the order"
     if result.get("refunded"):
         return f"Done: {name} is refunded, ${order.price:.2f}."
+    if result.get("status") == "unknown":
+        # Never claim it went through, and never say it failed: nobody knows yet.
+        return (
+            f"I couldn't confirm the refund of {name}: the payment service didn't "
+            "answer. It won't be paid twice, so you can ask again in a few minutes "
+            "and I'll check whether it went through."
+        )
     return f"{name[0].upper()}{name[1:]} was not refunded: {result.get('reason')}"
 
 
@@ -99,6 +110,7 @@ ACTIONS: dict[str, Action] = {
         names=lambda args: [_order(args).order_id, _order(args).item],
         done_line=_refund_done,
         declined_line=_refund_declined,
+        key=lambda args: refund_key(str(args.get("order_id", ""))),
     ),
 }
 
@@ -203,6 +215,7 @@ def hold_node(tools: list, after: str):
                             "args": call["args"],
                             "label": action.describe(call["args"]),
                             "names": action.names(call["args"]),
+                            "key": action.key(call["args"]) if action.key else None,
                         }
                     )
                 content = {"waiting_for_customer": True, "note": WAITING_NOTE}
@@ -247,7 +260,8 @@ def confirm(state) -> Command:
     for w in waiting:
         action = ACTIONS[w["tool"]]
         if w["id"] in approved:
-            result = action.tool.invoke(w["args"])
+            args = {**w["args"], "idempotency_key": w["key"]} if w.get("key") else w["args"]
+            result = action.tool.invoke(args)
             lines.append(action.done_line(w["args"], result))
         else:
             lines.append(action.declined_line(w["args"]))

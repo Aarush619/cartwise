@@ -194,6 +194,7 @@ def test_a_multi_ask_message_prints_one_reply_and_both_agents(monkeypatch, capsy
         " [y/N] yes (from --approve)\n"
         "cartwise> Done: order 1002 (blue hoodie) is refunded, $45.00.\n"
         "[answered by: orders, returns]\n"
+        "[refund of order 1002: done after 1 tries, money moved 1 time(s)]\n"
     )
     assert orders.get_order("1002").status == "refunded"
 
@@ -215,3 +216,26 @@ def test_two_refunds_take_a_worded_answer(monkeypatch, capsys):
     assert ", or both? [name which, both, or none] the jeans (from --approve)" in out
     assert orders.get_order("1003").status == "refunded"
     assert orders.get_order("1002").status == "delivered"
+
+
+@pytest.mark.parametrize("fault, status, moved", [
+    ("timeout_after_pay", "done after 2 tries", 1),
+    ("crash_after_pay", "done after 2 tries", 1),
+    ("down", "still pending after 3 tries", 0),
+])
+def test_a_fault_shows_the_retries_and_how_often_money_moved(monkeypatch, capsys, fault, status, moved):
+    call = {"name": "issue_refund", "args": {"order_id": "1002"}, "id": "call_1"}
+    use_model(
+        monkeypatch,
+        GenericFakeChatModel(messages=iter([AIMessage("", tool_calls=[call]), AIMessage("Ready.")])),
+    )
+    cli.main(["--fault", fault, "--approve", "yes", "refund my blue hoodie"])
+
+    out = capsys.readouterr().out
+    assert out.startswith(f"[fault: {fault}]\n")
+    assert f"[refund of order 1002: {status}, money moved {moved} time(s)]" in out
+
+
+def test_an_unknown_fault_is_refused(monkeypatch):
+    with pytest.raises(SystemExit):
+        cli.main(["--fault", "typo", "hello"])
