@@ -32,7 +32,9 @@ def test_an_order_question_goes_to_the_orders_agent():
 
 
 def test_a_refund_request_goes_to_the_returns_agent():
-    agent = cartwise(FakeRouter(to("returns")), returns=scripted(refund_call("1002")))
+    agent = cartwise(
+        FakeRouter(to("returns")), returns=scripted(refund_call("1002"), AIMessage("Ready."))
+    )
 
     result = ask(agent, "refund my blue hoodie")
 
@@ -51,7 +53,7 @@ def test_the_orchestrator_adds_no_message_when_it_hands_off():
 
 
 def test_the_orchestrator_can_answer_by_itself():
-    agent = cartwise(FakeRouter({"agent": "none", "reply": "Hi! I can help with orders."}))
+    agent = cartwise(FakeRouter({"asks": [], "reply": "Hi! I can help with orders."}))
 
     result = ask(agent, "hi")
 
@@ -61,7 +63,15 @@ def test_the_orchestrator_can_answer_by_itself():
 
 @pytest.mark.parametrize(
     "bad_answer",
-    [None, "returns", {"agent": "billing"}, {}, {"agent": "none", "reply": ""}],
+    [
+        None,
+        "returns",
+        {"asks": [{"agent": "billing", "request": "refund"}]},
+        {"asks": "returns"},
+        {},
+        {"asks": [], "reply": ""},
+        {"asks": [{"agent": "none", "request": "hi"}], "reply": ""},
+    ],
 )
 def test_an_unreadable_route_gets_a_safe_reply_and_runs_no_tool(bad_answer):
     # Unused workers fail the test if called, so this also proves nothing ran.
@@ -132,9 +142,9 @@ def test_the_orders_agent_cannot_refund_even_if_its_model_tries():
 
 
 def test_route_schema_only_allows_the_two_agents_or_none():
-    assert Route(agent="orders").agent == "orders"
+    assert Route(asks=[{"agent": "orders", "request": "x"}]).asks[0].agent == "orders"
     with pytest.raises(ValueError):
-        Route(agent="billing")
+        Route(asks=[{"agent": "billing", "request": "x"}])
     assert "{last_turn}" in ROUTER_PROMPT
 
 
@@ -182,6 +192,7 @@ def test_coming_back_after_a_switch_goes_to_the_returns_agent_again():
         returns=scripted(
             AIMessage("Hoodie (1002) or jeans (1003)?"),
             refund_call("1002", "call_3"),
+            AIMessage("The hoodie is ready for your yes."),
         ),
         orders=scripted(AIMessage("Your jeans (1003) were delivered on Dec 17.")),
     )
@@ -190,8 +201,8 @@ def test_coming_back_after_a_switch_goes_to_the_returns_agent_again():
 
     result = ask(agent, "ok, refund the hoodie")
 
-    # Back in the returns agent, the refund still stops at the pause for a yes.
+    # Back in the returns agent, the refund still stops for a yes.
     (pause,) = result["__interrupt__"]
-    assert pause.value["order_id"] == "1002"
+    assert pause.value["actions"][0]["args"]["order_id"] == "1002"
     assert result["active_agent"] == "returns"
     assert orders.get_order("1002").status == "delivered"
