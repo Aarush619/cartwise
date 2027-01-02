@@ -39,9 +39,11 @@ CONFIRM_NODE = "confirm"
 # before Cartwise's question, so the customer was asked twice.
 WAITING_NOTE = (
     "Not done yet: Cartwise itself asks the customer about this right after your "
-    "reply, and reports the result after they answer. So don't mention the "
-    "confirmation or ask whether to go ahead. Don't say it is done. Just answer "
-    "the rest of the request, for example whether the order is eligible."
+    "reply, and reports the result after they answer. Nothing has happened yet, so "
+    "don't say it is started, initiated, prepared, in progress or done, don't "
+    "mention the confirmation, and don't ask whether to go ahead. Don't say it is "
+    "done. Just answer the rest of the request, for example whether the order is "
+    "eligible."
 )
 
 # Sentences in which the model asks for the confirmation itself. Only an agent's
@@ -65,20 +67,44 @@ OWN_ASKS = [
     )
 ]
 # A sentence ends at . ! or ? followed by a space, so "$45.00" stays whole.
+# Sentences in which the model says it started a step that only waits: "I've
+# initiated the refund process" comes before a question whose no refunds nothing.
+OWN_CLAIMS = [
+    re.compile(p)
+    for p in (
+        (
+            r"\b(i('ve| have)|i) (initiated|started|begun|kicked off|submitted|processed|"
+            r"prepared|set up|queued|arranged)\b"
+        ),
+        (
+            r"\b(initiated|started|begun|submitted|processing|prepared|queued) (the|a|your) "
+            r"(refund|return)"
+        ),
+        (
+            r"\b(refund|return)( process| request)? (is|has been|was) (initiated|started|"
+            r"begun|submitted|processed|prepared|queued|underway|under way|in progress|ready|"
+            r"set up)"
+        ),
+        r"\b(refund|return) is (being|now being) (processed|prepared)",
+    )
+]
+
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def _asks_itself(sentence: str) -> bool:
     text = sentence.lower().replace("\u2019", "'")
-    return any(p.search(text) for p in OWN_ASKS)
+    return any(p.search(text) for p in (*OWN_ASKS, *OWN_CLAIMS))
 
 
 def without_own_asks(text: str) -> str:
-    """The reply with every sentence that asks for the confirmation taken out.
+    """The reply with every sentence that asks for the confirmation, or says the
+    waiting step already started, taken out.
 
     Cartwise's own question follows the reply, so a model's "Please confirm" or
-    "Let me know if you'd like to proceed" would ask the customer twice. The prompt
-    and WAITING_NOTE tell the model not to; this makes sure, in code.
+    "Let me know if you'd like to proceed" would ask the customer twice, and "I've
+    initiated the refund" claims what hasn't happened. The prompt and WAITING_NOTE
+    tell the model not to; this makes sure, in code.
     """
     lines = []
     for line in text.split("\n"):

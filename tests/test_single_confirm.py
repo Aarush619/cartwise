@@ -10,7 +10,8 @@ Cartwise's question, so the customer was asked twice:
 
 The cause was WAITING_NOTE, which told the model to "say it is ready for their
 confirmation". The note no longer says that, and code takes the model's own asks
-out of its reply while a step waits for a yes, so the live wording can't come back.
+(and any claim that the waiting refund already started) out of its reply while a
+step waits for a yes, so the live wording can't come back.
 """
 
 import pytest
@@ -49,7 +50,27 @@ LIVE = [
             "I\u2019ve prepared a refund for your blue hoodie (order #1002). It\u2019s "
             "ready for your confirmation. Please let me know if you\u2019d like to proceed."
         ),
-        "I\u2019ve prepared a refund for your blue hoodie (order #1002).",
+        # Nothing is prepared before the yes, so that sentence goes too (entry 27).
+        "",
+    ),
+]
+
+# The Jan 2 live replies, once the asks were gone: the model said it had started
+# a refund that only waits for the customer's yes (change log entry 27).
+STARTED = [
+    (
+        (
+            "Your blue hoodie (order #1002) is eligible for a return and a refund. "
+            "I\u2019ve initiated the refund process for that order."
+        ),
+        "Your blue hoodie (order #1002) is eligible for a return and a refund.",
+    ),
+    (
+        (
+            "Your blue hoodie (order #1002) is eligible for a return and a refund. "
+            "I\u2019ve initiated the refund process."
+        ),
+        "Your blue hoodie (order #1002) is eligible for a return and a refund.",
     ),
 ]
 
@@ -79,6 +100,26 @@ def test_the_live_replies_lose_their_own_ask(said, kept):
     assert without_own_asks(said) == kept
 
 
+@pytest.mark.parametrize(("said", "kept"), STARTED)
+def test_the_live_replies_lose_their_claim_that_the_refund_started(said, kept):
+    assert without_own_asks(said) == kept
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "I've started the refund.",
+        "I have submitted a refund for order 1002.",
+        "The refund has been initiated.",
+        "Your refund is being processed.",
+        "The refund request is in progress.",
+        "I've prepared the refund.",
+    ],
+)
+def test_other_claims_that_it_started_are_taken_out_too(claim):
+    assert without_own_asks(f"Your hoodie can be refunded. {claim}") == "Your hoodie can be refunded."
+
+
 @pytest.mark.parametrize(
     "ask",
     [
@@ -101,6 +142,7 @@ def test_other_ways_of_asking_are_taken_out_too(ask):
         "Which order do you mean: 1002 or 1003?",
         "I can confirm the hoodie is eligible: it cost $45.00 and arrived Dec 16.",
         "Your jeans were delivered.\n\nYour hoodie can be refunded.",
+        "Electronics have a 15-day return window, and the headphones were delivered Dec 5.",
     ],
 )
 def test_answers_and_other_questions_stay_as_written(text):
@@ -180,3 +222,20 @@ def test_the_model_is_not_told_to_mention_the_confirmation():
     assert "say it is ready for their confirmation" not in WAITING_NOTE
     assert "don't mention the confirmation" in WAITING_NOTE
     assert "don't mention that confirmation or ask whether to go ahead" in PROMPT
+
+
+def test_the_model_is_told_nothing_has_started_yet():
+    assert "don't say it is started, initiated, prepared, in progress or done" in WAITING_NOTE
+    assert "never say a refund is started, initiated, prepared, ready, in progress\nor done" in PROMPT
+
+
+def test_the_reply_before_the_question_claims_nothing(refunds):
+    agent = returns_saying(STARTED[1][0])
+
+    result = agent.invoke({"messages": [("user", "refund my blue hoodie")]}, CONFIG)
+
+    (pause,) = result["__interrupt__"]
+    assert pause.value["reply"] == STARTED[1][1]
+    result = agent.invoke(Command(resume=False), CONFIG)
+    assert refunds == []
+    assert result["messages"][-1].text.startswith("Order 1002 (blue hoodie) was not refunded.")
