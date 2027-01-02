@@ -119,10 +119,13 @@ def test_the_returns_agent_reads_what_the_orders_agent_found():
 
     ask(agent, "can I return the hoodie?")
 
-    # One shared message list: the orders agent's lookup is there for the returns agent.
-    tool_results = [m for m in seen if isinstance(m, ToolMessage)]
-    assert len(tool_results) == 1
-    assert "1002" in tool_results[0].content
+    # What the orders agent found reaches the returns agent through memory: its
+    # prompt names both orders, while the old lookup result itself is left out
+    # (earlier turns are shown as plain text, see cartwise/memory.py).
+    system = seen[0].text
+    assert "Order 1002 (blue hoodie): looked up, delivered" in system
+    assert "Order 1003 (blue jeans): looked up, delivered" in system
+    assert [m for m in seen if isinstance(m, ToolMessage)] == []
 
 
 def test_the_orders_agent_cannot_refund_even_if_its_model_tries():

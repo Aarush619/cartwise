@@ -81,7 +81,8 @@ MODELS="groq:openai/gpt-oss-20b,mistralai:mistral-small-latest" python -m cartwi
 | `cartwise/tools/` | The tools the agent can call. |
 | `cartwise/backend/` | Fake orders, the return rules table, the refund ledger, a fake payment provider and the failures it makes on purpose. |
 | `cartwise/retry.py` | Bounded retries with backoff, for calls that can't do the work twice. |
-| `evals/` | Eval cases. There is no runner yet. |
+| `cartwise/memory.py` | Long-conversation memory: the orders kept by code, the note each model sees, and the window of recent turns. |
+| `evals/` | Eval cases, and `conversations/`: scripted 20-message chats that `--script` plays and checks in code. |
 | `tests/` | Tests for the backend, the tools, the failover, the routing, the refund approval and the command line. |
 
 ## Tools
@@ -216,6 +217,44 @@ paying and rerunning the confirm node. Try one with
 `python -m cartwise --fault timeout_after_pay --approve yes "refund order 1002"`, or the
 **fault** box in the live run. It prints how many tries each refund took and how many
 times money moved.
+
+## Long conversations and memory
+
+A long chat outgrows what a model should be sent, and "refund that one" can point at
+an order named twenty turns back. `cartwise/memory.py` handles it in two parts.
+
+**Orders kept by code.** After each agent's part of a turn, code reads that turn's
+tool results and records each order the store returned and what happened to it
+("looked up, delivered", "can be returned", "refunded"), plus the **focus**: the order
+the customer last singled out. One order singled out moves the focus there. Orders that
+came up together (a lookup that matched two, or two orders in one turn) leave no single
+focus, so "that one" gets a question, never a guess. A turn with no order tools, like
+small talk, changes nothing, and neither does a lookup of all orders. Ids come only from
+tool results and item names only from the store, so nothing the customer or the model
+writes can put an order in memory.
+
+**A window.** Every model, the router included, sees a note made from that record, the
+last 6 earlier turns as plain text (their tool calls and results left out, since what
+they found is in the note), within a token budget (`CARTWISE_HISTORY_TOKENS`, default
+1500, estimated at about 4 characters a token), and the current turn in full. Whole
+turns are kept or dropped, so a tool call is never split from its result. Older turns
+stay in the checkpoint, the full record, but leave the prompt.
+
+Three scripted 20-message chats check it in code, with no model judging:
+
+| Script | What happens | Passes when |
+|---|---|---|
+| `hoodie_20_turns` | The hoodie in turn 1, 18 turns of small talk, then "please refund that one". | The only question is about order 1002, and only 1002 is refunded. |
+| `latest_wins` | The hoodie in turn 1, the jeans in turn 10, then "refund that one". | The question is about 1003, the order singled out last. |
+| `ambiguous_that_one` | "The blue thing" matches the hoodie and the jeans and the customer never picks. | No question, nothing refunded, and the reply names both. |
+
+```bash
+python -m cartwise --script evals/conversations/hoodie_20_turns.json --pace 6
+```
+
+It prints how many earlier turns each reply was shown and which order is in focus, and
+exits with 1 if the check fails. In the live run, pick a **script**. It waits 6 seconds
+between messages to stay under the free models' per-minute limits.
 
 ## Fake backend
 

@@ -18,6 +18,12 @@ A step that needs a yes (a refund) isn't run by its agent. It waits, and after e
 agent has answered, the confirm node asks one question about all waiting steps at
 the end of the reply. The answer is not a new message: resuming with
 Command(resume=...) continues the confirm node, so the orchestrator is not asked again.
+
+Long conversations (see cartwise/memory.py): after each agent's part, code records
+the orders that turn's tool results named, and which one the customer singled out.
+Every model sees a note made from that record, the last few earlier turns as plain
+text within a token budget, and the current turn in full. Older turns stay in the
+checkpoint but are left out of the prompt.
 """
 
 from typing import Literal
@@ -28,7 +34,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError
 
-from cartwise import approvals
+from cartwise import approvals, memory
 from cartwise.agents import orders as orders_agent
 from cartwise.agents import returns as returns_agent
 from cartwise.agents.models import make_model, make_router
@@ -48,10 +54,15 @@ class CartwiseState(MessagesState):
     pending: the asks still to run this turn, each {"agent": ..., "request": ...}.
     turn_agents: every agent that has run this turn, in order.
     awaiting: steps that need the customer's yes, asked about at the end of the turn.
+    memory: orders the conversation has covered and the one in focus, kept by code
+        (see cartwise/memory.py).
+    context: how much history the models were shown this turn, for the logs.
     """
 
     active_agent: str | None
     awaiting: list[dict]
+    context: dict
+    memory: dict
     focus: str | None
     pending: list[dict]
     turn_agents: list[str]
@@ -222,8 +233,9 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
     def orchestrate(state: CartwiseState) -> Command:
         prompt = ROUTER_PROMPT.format(
             last_turn=last_turn_note(state.get("active_agent"), state.get("turn_agents"))
-        )
-        route = read_route(router.invoke([SystemMessage(prompt), *conversation(state["messages"])]))
+        ) + memory.note(state.get("memory"))
+        shown, context = memory.window(state["messages"])
+        route = read_route(router.invoke([SystemMessage(prompt), *conversation(shown)]))
         asks = plan(route) if route is not None else []
         if not asks:
             text = (route.reply.strip() if route is not None else "") or FALLBACK_REPLY
@@ -236,6 +248,7 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
                     "pending": [],
                     "turn_agents": [ORCHESTRATOR],
                     "awaiting": [],
+                    "context": context,
                 },
             )
         first, *rest = asks
@@ -248,12 +261,15 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
                 "pending": rest,
                 "turn_agents": [first["agent"]],
                 "awaiting": [],
+                "context": context,
             },
         )
 
     def next_ask(state: CartwiseState) -> Command:
         """After an agent replies: run the next ask of this message, or finish the turn."""
         pending = state.get("pending") or []
+        # What this agent's tools found goes into memory before anyone else runs.
+        remembered = memory.remember(state.get("memory"), state["messages"])
         if pending:
             ask, *rest = pending
             return Command(
@@ -263,25 +279,39 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
                     "focus": ask["request"],
                     "pending": rest,
                     "turn_agents": [*(state.get("turn_agents") or []), ask["agent"]],
+                    "memory": remembered,
                 },
             )
         # Any question about steps that need a yes comes last, after every answer.
         after = approvals.CONFIRM_NODE if state.get("awaiting") else END
-        return Command(goto=after, update={"messages": combine_replies(state), "focus": None})
+        return Command(
+            goto=after,
+            update={"messages": combine_replies(state), "focus": None, "memory": remembered},
+        )
+
+    def confirm(state: CartwiseState) -> Command:
+        """Ask about the waiting steps (cartwise/approvals.py), then record in memory
+        what the answer did, read from the store."""
+        command = approvals.confirm(state)
+        turn_no = len(memory.turns(state["messages"]))
+        remembered = memory.after_answer(state.get("memory"), state.get("awaiting") or [], turn_no)
+        return Command(goto=command.goto, update={**command.update, "memory": remembered})
 
     def worker(model, prompt):
         def call_model(state: CartwiseState) -> dict:
             system = prompt
             if state.get("focus"):
                 system += FOCUS_NOTE.format(focus=state["focus"])
-            return {"messages": [model.invoke([SystemMessage(system), *state["messages"]])]}
+            system += memory.note(state.get("memory"))
+            shown, _ = memory.window(state["messages"])
+            return {"messages": [model.invoke([SystemMessage(system), *shown])]}
 
         return call_model
 
     graph = StateGraph(CartwiseState)
     graph.add_node(ORCHESTRATOR, orchestrate, destinations=(*AGENTS, END))
     graph.add_node(NEXT_ASK, next_ask, destinations=(*AGENTS, approvals.CONFIRM_NODE, END))
-    graph.add_node(approvals.CONFIRM_NODE, approvals.confirm, destinations=(END,))
+    graph.add_node(approvals.CONFIRM_NODE, confirm, destinations=(END,))
 
     graph.add_node(orders_agent.NAME, worker(orders_model, orders_agent.PROMPT))
     graph.add_node(orders_agent.TOOLS_NODE, ToolNode(orders_agent.TOOLS))

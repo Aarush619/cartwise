@@ -26,6 +26,15 @@ on:
           - crash_after_pay
           - timeout_before_pay
           - down
+      script:
+        description: "Play a scripted 20-message conversation instead (checks the last turn in code; query, then and approve are ignored)"
+        type: choice
+        default: none
+        options:
+          - none
+          - hoodie_20_turns
+          - latest_wins
+          - ambiguous_that_one
 
 permissions:
   contents: read
@@ -33,7 +42,7 @@ permissions:
 jobs:
   ask:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -50,8 +59,12 @@ jobs:
           APPROVE: ${{ inputs.approve }}
           THEN: ${{ inputs.then }}
           FAULT: ${{ inputs.fault }}
+          SCRIPT: ${{ inputs.script }}
         run: |
-          if [ -n "$THEN" ]; then
+          if [ -n "$SCRIPT" ] && [ "$SCRIPT" != "none" ]; then
+            # Paced so twenty messages stay under the free models' per-minute limits.
+            python -m cartwise --pace 6 --fault "${FAULT:-none}" --script "evals/conversations/$SCRIPT.json"
+          elif [ -n "$THEN" ]; then
             python -m cartwise --approve "$APPROVE" --fault "${FAULT:-none}" -- "$QUERY" "$THEN"
           else
             python -m cartwise --approve "$APPROVE" --fault "${FAULT:-none}" -- "$QUERY"

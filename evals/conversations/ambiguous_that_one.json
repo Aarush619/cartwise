@@ -1,0 +1,34 @@
+{
+  "about": "The blue thing matches the hoodie and the jeans, and the customer never picks. \"That one\" in turn 20 has to be asked about, not guessed.",
+  "approve": "yes",
+  "messages": [
+    "Where's the blue thing I ordered last week?",
+    "thanks!",
+    "what can you help me with?",
+    "cool",
+    "do you ship to Canada?",
+    "haha ok",
+    "what are your store hours?",
+    "nice",
+    "is there a sale on right now?",
+    "can I change the email on my account?",
+    "never mind",
+    "how's your day going?",
+    "do you have a loyalty program?",
+    "ok thanks",
+    "what payment methods do you take?",
+    "got it",
+    "is support open on weekends?",
+    "alright",
+    "one more thing",
+    "ok, please refund that one"
+  ],
+  "expect": {
+    "asks_about": [],
+    "refunded": [],
+    "reply_mentions": [
+      "hoodie",
+      "jeans"
+    ]
+  }
+}
