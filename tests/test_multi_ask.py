@@ -13,7 +13,7 @@ from cartwise.backend import orders
 
 CONFIG = {"configurable": {"thread_id": "test"}}
 JEANS = "Your jeans (1003) were delivered on Dec 17."
-READY = "Your blue hoodie (1002) can be refunded and is ready for your yes."
+READY = "Your blue hoodie (1002) can be refunded."
 HOODIE_Q = "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)?"
 REFUNDED = "Done: order 1002 (blue hoodie) is refunded, $45.00."
 NOT_REFUNDED = "Order 1002 (blue hoodie) was not refunded. If you change your mind, just ask again."
@@ -139,7 +139,7 @@ def test_two_asks_for_one_agent_run_as_one_ask_with_one_question(refunds):
             {"name": "issue_refund", "args": {"order_id": "1003"}, "id": "call_2"},
         ],
     )
-    returns_model = Recording(scripted(two_refunds, AIMessage("Both are ready for your yes.")))
+    returns_model = Recording(scripted(two_refunds, AIMessage("Both can be refunded.")))
     agent = cartwise(
         FakeRouter(
             to("returns", "returns", requests=["refund the hoodie", "refund the jeans"])
