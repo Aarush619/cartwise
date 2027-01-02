@@ -195,7 +195,7 @@ def test_coming_back_after_a_switch_goes_to_the_returns_agent_again():
         returns=scripted(
             AIMessage("Hoodie (1002) or jeans (1003)?"),
             refund_call("1002", "call_3"),
-            AIMessage("The hoodie is ready for your yes."),
+            AIMessage("The hoodie can be refunded."),
         ),
         orders=scripted(AIMessage("Your jeans (1003) were delivered on Dec 17.")),
     )

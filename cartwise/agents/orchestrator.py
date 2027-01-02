@@ -297,14 +297,18 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
         remembered = memory.after_answer(state.get("memory"), state.get("awaiting") or [], turn_no)
         return Command(goto=command.goto, update={**command.update, "memory": remembered})
 
-    def worker(model, prompt):
+    def worker(model, prompt, holds=False):
         def call_model(state: CartwiseState) -> dict:
             system = prompt
             if state.get("focus"):
                 system += FOCUS_NOTE.format(focus=state["focus"])
             system += memory.note(state.get("memory"))
             shown, _ = memory.window(state["messages"])
-            return {"messages": [model.invoke([SystemMessage(system), *shown])]}
+            message = model.invoke([SystemMessage(system), *shown])
+            if holds:
+                # Only Cartwise's question asks for the yes, never the model's reply.
+                message = approvals.clean_reply(message, state.get("awaiting") or [])
+            return {"messages": [message]}
 
         return call_model
 
@@ -322,7 +326,7 @@ def build_agent(router=None, orders_model=None, returns_model=None, checkpointer
     )
     graph.add_edge(orders_agent.TOOLS_NODE, orders_agent.NAME)
 
-    graph.add_node(returns_agent.NAME, worker(returns_model, returns_agent.PROMPT))
+    graph.add_node(returns_agent.NAME, worker(returns_model, returns_agent.PROMPT, holds=True))
     graph.add_node(
         returns_agent.HOLD_NODE,
         approvals.hold_node(returns_agent.TOOLS, after=returns_agent.NAME),

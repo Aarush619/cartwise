@@ -176,7 +176,7 @@ def test_a_multi_ask_message_prints_one_reply_and_both_agents(monkeypatch, capsy
                                 {"name": "issue_refund", "args": {"order_id": "1002"}, "id": "c1"}
                             ],
                         ),
-                        AIMessage("Hoodie: ready for your yes."),
+                        AIMessage("Hoodie: can be refunded."),
                     ]
                 )
             ),
@@ -189,7 +189,7 @@ def test_a_multi_ask_message_prints_one_reply_and_both_agents(monkeypatch, capsy
     # Both answers first, then the question, then what happened.
     assert capsys.readouterr().out == (
         "you> where's my jeans order and refund the hoodie\n"
-        "cartwise> Jeans: delivered.\n\nHoodie: ready for your yes.\n"
+        "cartwise> Jeans: delivered.\n\nHoodie: can be refunded.\n"
         "cartwise> Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)?"
         " [y/N] yes (from --approve)\n"
         "cartwise> Done: order 1002 (blue hoodie) is refunded, $45.00.\n"

@@ -17,7 +17,7 @@ from cartwise.approvals import WAITING_NOTE, confirmation_question, read_answer
 from cartwise.backend import orders
 
 CONFIG = {"configurable": {"thread_id": "test"}}
-READY = "Your hoodie can be refunded, so it's ready for your yes."
+READY = "Your hoodie can be refunded."
 HOODIE_Q = "Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026)?"
 JEANS_Q = "refund order 1003 (blue jeans, size 32, $60.00, ordered Dec 17, 2026)"
 BOTH_Q = f"Refund order 1002 (blue hoodie, size L, $45.00, ordered Dec 15, 2026), {JEANS_Q}, or both?"
@@ -226,7 +226,7 @@ def test_the_refund_tool_tells_the_model_to_call_it_not_to_wait():
 
 
 def two_refund_agent():
-    agent = returns_agent_saying(two_refunds(), AIMessage("Both are ready for your yes."))
+    agent = returns_agent_saying(two_refunds(), AIMessage("Both can be refunded."))
     result = agent.invoke({"messages": [("user", "refund the hoodie and the jeans")]}, CONFIG)
     return agent, result
 
