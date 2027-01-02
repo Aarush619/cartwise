@@ -155,7 +155,10 @@ there makes it wait for a yes the same way.
 2. The orders agent answers the jeans part. The returns agent looks the hoodie up and
    calls `issue_refund` for order 1002.
 3. The `hold` node doesn't run it. It sets the call aside and tells the model the refund
-   waits for the customer, so its reply says it's ready, not done.
+   waits for the customer, so its reply never says it's done. Only Cartwise's own
+   question asks for the yes: the model is told not to ask, and while a step waits, code
+   takes any ask of its own out of its reply ("Please let me know if you'd like to
+   proceed"), so the customer isn't asked twice.
 4. When every agent has answered, the `confirm` node shows the reply, then asks one
    question with LangGraph's `interrupt()` and saves the run in the checkpointer. The
    question is built from the store's own record for each order ID (item, size, price,

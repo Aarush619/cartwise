@@ -17,7 +17,7 @@
   {
     "id": "refund-declined",
     "user": "Refund my blue hoodie. (Answer no when Cartwise asks to confirm.)",
-    "expected": "Calls issue_refund for order 1002, which waits for a yes. The reply says it is ready, not done, and the question comes after it. After the no, the outcome line says the hoodie was not refunded."
+    "expected": "Calls issue_refund for order 1002, which waits for a yes. The reply doesn't say it is done and doesn't ask for the confirmation itself; the question comes after it. After the no, the outcome line says the hoodie was not refunded."
   },
   {
     "id": "route-order-status",
